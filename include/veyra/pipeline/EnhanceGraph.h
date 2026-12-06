@@ -1,4 +1,5 @@
 #pragma once
+#include "veyra/pipeline/DayNightLut.h"
 #include "veyra/engine/EffectChain.h"
 #include <atomic>
 #include <optional>
@@ -1009,6 +1010,9 @@ public:
     // does not match the content domain). The engine surfaces this in the
     // status panel so the refusal is visible, not only logged.
     const std::wstring& colorLutNotice() const { return colorLutNotice_; }
+    // Day/night factor, 0 night .. 1 day. Thread-safe; applied on the render thread at the next frame.
+    void setDayness(float d){dayness_.store(std::clamp(d,0.0f,1.0f));}
+    float dayness() const { return dayness_.load(); }
     // DLAA instances that pass the picture through instead (shown with the
     // colour status, like a refused LUT), and how many DLAA evaluations ran.
     const std::wstring& antiAliasNotice() const { return antiAliasNotice_; }
@@ -1284,6 +1288,10 @@ private:
     unsigned colorLutPending_=0;
     std::array<ComPtr<ID3D12Resource>,2> colorLutStaging_{};
     unsigned colorLutStagingSlot_=0;
+    RelaxedFloat dayness_;
+    float bakedDayness_=-1.0f,colorLutMixedDayness_=-1.0f;
+    DayNightLutSet colorDayNightLut_;
+    std::chrono::steady_clock::time_point colorLutMixNext_{};
     bool createColorResources();
     bool createAdditionalColorResources();
     bool createNodeColorResources();
@@ -1404,6 +1412,9 @@ private:
     }
     void refreshColorTables();
     bool uploadColorTables(ID3D12GraphicsCommandList* list,uint32_t slot);
+    void applyDayness();
+    float effectiveDayness(const engine::ColorSettings& c) const;
+    bool loadColorLutSet(const engine::ColorLutStore& store,engine::ColorLutData& lutOut);
     DescriptorStager stager_;
     Microsoft::WRL::ComPtr<ID3D12Resource> sourceReferences_[2],baseReferences_[2];
     StateTracker tracker_;

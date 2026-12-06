@@ -23,9 +23,9 @@ ColumnLayout {
     property bool compact:false
     // The tab redraw staggers this column's cards (ProPage M31).
     readonly property Item sectionColumn:panel
-    readonly property var sectionCounts:[6,4,1,1,3,7,3,3]
-    readonly property var sections:[qsTr("亮"),qsTr("颜色"),qsTr("曲线"),qsTr("混色器"),qsTr("颜色分级"),qsTr("校准"),"LUT",qsTr("效果")]
-    readonly property var light:["exposure","contrast","highlights","shadows","whites","blacks"]
+    readonly property var sectionCounts:[8,4,1,1,3,7,5,3,3]
+    readonly property var sections:[qsTr("亮"),qsTr("颜色"),qsTr("曲线"),qsTr("混色器"),qsTr("颜色分级"),qsTr("校准"),"LUT",qsTr("效果"),qsTr("昼夜")]
+    readonly property var light:["exposure","exposureDay","exposureNight","contrast","highlights","shadows","whites","blacks"]
     readonly property var colour:["temperature","tint","vibrance","saturation"]
     readonly property var parametric:["paramHighlights","paramLights","paramDarks","paramShadows","splitHighlights","splitMidtones","splitShadows"]
     spacing:6
@@ -328,7 +328,7 @@ ColumnLayout {
         }
     }
     Repeater {
-        model:8
+        model:9
         delegate:VAccordion {
             id: section
             required property int index
@@ -358,11 +358,27 @@ ColumnLayout {
                     onClicked:panel.api.resetColourGroup(section.index)
                 }
             ]
+            VRow {
+                visible:section.index===8
+                label:qsTr("昼夜检测")
+                VSeg {
+                    objectName:"colour-daynight-mode"
+                    options:[{id:"0",label:qsTr("自动")},{id:"1",label:qsTr("白天")},{id:"2",label:qsTr("夜晚")}]
+                    current:String(panel.state.dayNightMode)
+                    onPicked:id=>panel.api.setColourOption("dayNightMode",Number(id))
+                }
+            }
+            Text {
+                Layout.fillWidth:true;visible:section.index===8
+                text:qsTr("自动：根据画面亮度判断游戏里的白天与夜晚；也可以强制白天或夜晚。")
+                color:Theme.t3;font.pixelSize:11;wrapMode:Text.WordWrap
+            }
             ParameterRows {
                 Layout.fillWidth:true
-                visible:section.index===0||section.index===1||section.index===7
+                visible:section.index===0||section.index===1||section.index===7||section.index===8
                 keys:section.index===0?panel.light:section.index===1?panel.colour:
-                    section.index===7?["texture","clarity","dehaze"]:[]
+                    section.index===7?["texture","clarity","dehaze"]:
+                    section.index===8?["dayNightSensitivity","dayNightSmoothing"]:[]
             }
             Text {
                 Layout.fillWidth:true;visible:section.index===1
@@ -434,6 +450,40 @@ ColumnLayout {
                         options:[{id:"",label:qsTr("不使用 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
                         onPicked:id=>panel.api.setColourLut(id)
                     }
+                }
+                VRow {
+                    label:qsTr("白天 LUT")
+                    VSelect {
+                        objectName:"colour-lut-day-select"
+                        implicitWidth:170
+                        value:panel.state.lutDayName?panel.state.lutDayName:qsTr("使用中性 LUT")
+                        options:[{id:"",label:qsTr("使用中性 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
+                        onPicked:id=>panel.api.setColourLutSlot(1,id)
+                    }
+                }
+                VRow {
+                    label:qsTr("夜晚 LUT")
+                    VSelect {
+                        objectName:"colour-lut-night-select"
+                        implicitWidth:170
+                        value:panel.state.lutNightName?panel.state.lutNightName:qsTr("使用中性 LUT")
+                        options:[{id:"",label:qsTr("使用中性 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
+                        onPicked:id=>panel.api.setColourLutSlot(2,id)
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth:true
+                    VButton {
+                        objectName:"colour-lut-import-day"
+                        text:qsTr("导入白天 .cube…");ghost:true
+                        onClicked:panel.api.importLutDialogSlot(1)
+                    }
+                    VButton {
+                        objectName:"colour-lut-import-night"
+                        text:qsTr("导入夜晚 .cube…");ghost:true
+                        onClicked:panel.api.importLutDialogSlot(2)
+                    }
+                    Item {Layout.fillWidth:true}
                 }
                 RowLayout {
                     Layout.fillWidth:true

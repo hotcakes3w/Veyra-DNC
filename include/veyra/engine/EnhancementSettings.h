@@ -848,12 +848,14 @@ struct EnhancementSettings {
         video.color.enabled=oldColor.enabled;
         video.color.afterNr=oldColor.afterNr;
         video.color.lutName=oldColor.lutName;
+        video.color.lutDayName=oldColor.lutDayName;video.color.lutNightName=oldColor.lutNightName;
         video.color.lutInputSpace=oldColor.lutInputSpace;
         video.additionalColors=target.additionalColors;
         for(size_t i=0;i<additionalColors.size();++i){
             video.additionalColors[i].enabled=oldAdditional[i].enabled;
             video.additionalColors[i].afterNr=oldAdditional[i].afterNr;
             video.additionalColors[i].lutName=oldAdditional[i].lutName;
+            video.additionalColors[i].lutDayName=oldAdditional[i].lutDayName;video.additionalColors[i].lutNightName=oldAdditional[i].lutNightName;
             video.additionalColors[i].lutInputSpace=oldAdditional[i].lutInputSpace;
         }
         video.videoHdr=target.videoHdr;

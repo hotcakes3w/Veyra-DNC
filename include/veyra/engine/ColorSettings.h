@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -7,6 +8,8 @@
 #include <istream>
 #include <ostream>
 #include <string>
+#include <string_view>
+#include <utility>
 namespace veyra::engine {
 // Lightroom-aligned colour grade (P1). Every field is neutral at its default
 // value, and a default-constructed ColorSettings must leave the frame
@@ -16,6 +19,8 @@ namespace veyra::engine {
 // Units follow the Lightroom controls the UI mirrors:
 //   temperature/tint, contrast..saturation, mixer, grading, calibration: -100..100
 //   exposure: EV (-5..5)     grading hue: 0..360     grading saturation: 0..100
+//   exposureDay/exposureNight: EV (-5..5), added to `exposure` and blended by the
+//   detected day/night factor (0 = night, 1 = day) computed by the graph at run time.
 //   curve points: 0..1 normalised input/output
 constexpr int kColorMixerBands=8;   // red, orange, yellow, green, aqua, blue, purple, magenta
 constexpr int kColorCurveCount=5;   // RGB, red, green, blue, and the parametric helper
@@ -87,6 +92,19 @@ struct ColorSettings {
     // reference, 2 = PQ. The plan forbids silently applying a display-referred
     // LUT to HDR content, so the choice is explicit and logged.
     int lutInputSpace=0;
+    // --- Day/night cycle (detected from the picture itself, no game access) ----
+    // The detector lives in the pipeline; these are only the user's settings. The
+    // factor `dayness` (0 night .. 1 day) is a run-time value and is NOT stored.
+    static constexpr float kDayNightUncalibrated=-1000.0f;
+    float exposureDay=0,exposureNight=0;          // EV added to `exposure`, blended by dayness
+    int dayNightMode=0;                           // 0 automatic, 1 force day, 2 force night
+    float dayNightSensitivity=50;                 // 0..100: width of the day<->night transition
+    float dayNightSmoothing=8;                    // seconds (1..60): how slowly dayness follows
+    float dayCalibration=kDayNightUncalibrated;   // detector feature measured at "this is day"
+    float nightCalibration=kDayNightUncalibrated; // detector feature measured at "this is night"
+    // Optional LUTs for each cycle, same rules as lutName. An empty slot falls back
+    // to the neutral LUT (lutName); with no LUT at all the slot is a plain pass-through.
+    std::array<wchar_t,kLutNameChars> lutDayName{},lutNightName{};
     // Per-section bypass (plan T3 "分组眼睛"): bit per colour page section -
     // 0 亮, 1 颜色, 2 曲线, 3 混色器, 4 颜色分级, 5 校准, 6 LUT. A bypassed section
     // is baked as neutral, so the user can A/B one group without losing its
@@ -102,23 +120,57 @@ struct ColorSettings {
         auto copy=*this;
         copy.enabled=false;
         copy.afterNr=false;
+        // Detector tuning alone changes no pixel: it must not wake the stage up.
+        copy.dayNightMode=0;copy.dayNightSensitivity=50;copy.dayNightSmoothing=8;
+        copy.dayCalibration=copy.nightCalibration=kDayNightUncalibrated;
         return copy==ColorSettings{};
     }
 
     // P1 knows only these two LUT spaces plus "no LUT"; anything else is a bug.
     static constexpr int kLutInputCineon=0,kLutInputSrgb=1,kLutInputPq=2;
 
-    bool hasLut()const{return lutName[0]!=0;}
-    std::wstring lutNameString()const{return std::wstring(lutName.data());}
+    // LUT slots: 0 = neutral (valid for both cycles), 1 = day, 2 = night.
+    const std::array<wchar_t,kLutNameChars>& lutSlot(int s)const{return s==1?lutDayName:s==2?lutNightName:lutName;}
+    std::array<wchar_t,kLutNameChars>& lutSlot(int s){return s==1?lutDayName:s==2?lutNightName:lutName;}
+    bool hasLutSlot(int s)const{return lutSlot(s)[0]!=0;}
+    // hasLut()/lutNameString()/setLutName()/clearLut() keep their historical meaning:
+    // they address the neutral LUT only. hasAnyLut() covers all three slots.
+    bool hasLut()const{return hasLutSlot(0);}
+    bool hasAnyLut()const{return hasLutSlot(0)||hasLutSlot(1)||hasLutSlot(2);}
+    std::wstring lutSlotString(int s)const{return std::wstring(lutSlot(s).data());}
+    std::wstring lutNameString()const{return lutSlotString(0);}
     // Rejects separators and drive letters: only a bare file name is accepted.
-    bool setLutName(std::wstring_view name){
-        if(name.size()>=kLutNameChars)return false;
-        if(name.find_first_of(L"\\/:*?\"<>|")!=std::wstring_view::npos)return false;
-        lutName.fill(0);
-        for(std::size_t i=0;i<name.size();++i)lutName[i]=name[i];
+    static bool validLutFileName(std::wstring_view name){
+        return name.size()<kLutNameChars&&name.find_first_of(L"\\/:*?\"<>|")==std::wstring_view::npos;
+    }
+    bool setLutSlot(int s,std::wstring_view name){
+        if(s<0||s>2||!validLutFileName(name))return false;
+        auto& slot=lutSlot(s);
+        slot.fill(0);
+        for(std::size_t i=0;i<name.size();++i)slot[i]=name[i];
         return true;
     }
-    void clearLut(){lutName.fill(0);}
+    bool setLutName(std::wstring_view name){return setLutSlot(0,name);}
+    void clearLutSlot(int s){if(s>=0&&s<=2)lutSlot(s).fill(0);}
+    void clearLut(){clearLutSlot(0);}
+    void clearAllLuts(){for(int s=0;s<3;++s)clearLutSlot(s);}
+
+    // Day/night helpers. `dayness` is 0 (night) .. 1 (day) and is a run-time value.
+    float dayNightEv(float dayness)const{return exposureNight+(exposureDay-exposureNight)*dayness;}
+    // Folds the day/night exposure into `exposure` (clamped to the documented range) and zeroes
+    // the pair, so the baked grade only ever sees one plain exposure value.
+    void foldDayNightExposure(float dayness){
+        exposure=std::clamp(exposure+dayNightEv(dayness),-5.0f,5.0f);
+        exposureDay=exposureNight=0.0f;
+    }
+    // True when any day/night setting differs from its default: decides whether a stored
+    // preset/look needs the extended file layout (and therefore a newer file version).
+    bool usesDayNight()const{
+        const ColorSettings d;
+        return exposureDay!=d.exposureDay||exposureNight!=d.exposureNight||dayNightMode!=d.dayNightMode||
+               dayNightSensitivity!=d.dayNightSensitivity||dayNightSmoothing!=d.dayNightSmoothing||
+               dayCalibration!=d.dayCalibration||nightCalibration!=d.nightCalibration||hasLutSlot(1)||hasLutSlot(2);
+    }
 
     std::string validate()const{
         const auto unit=[](float v){return std::isfinite(v)&&v>=-100.0f&&v<=100.0f;};
@@ -150,15 +202,29 @@ struct ColorSettings {
         if(lutInputSpace<kLutInputCineon||lutInputSpace>kLutInputPq)return "lut input space out of range";
         if(lutName.back()!=0)return "lut name missing terminator";
         for(wchar_t c:lutName){if(c==0)break;if(c<32||c==L'\\'||c==L'/'||c==L':')return "lut name contains invalid characters";}
+        for(float v:{exposureDay,exposureNight})if(!std::isfinite(v)||v<-5.0f||v>5.0f)return "day/night exposure out of range";
+        if(dayNightMode<0||dayNightMode>2)return "day/night mode out of range";
+        if(!std::isfinite(dayNightSensitivity)||dayNightSensitivity<0||dayNightSensitivity>100)return "day/night sensitivity out of range";
+        if(!std::isfinite(dayNightSmoothing)||dayNightSmoothing<1||dayNightSmoothing>60)return "day/night smoothing out of range";
+        if(!std::isfinite(dayCalibration)||!std::isfinite(nightCalibration))return "day/night calibration invalid";
+        for(int s=1;s<3;++s){
+            const auto& slot=lutSlot(s);
+            if(slot.back()!=0)return "lut name missing terminator";
+            for(wchar_t c:slot){if(c==0)break;if(c<32||c==L'\\'||c==L'/'||c==L':')return "lut name contains invalid characters";}
+        }
         return {};
     }
 };
 
-// PresetStore schema v19: one appended block per entry. The field order is part
+// PresetStore schema v19 (plus the optional day/night block, see below): one appended block per entry. The field order is part
 // of the on-disk format - never reorder without a new version. The stream is
 // narrow UTF-8 (PresetStore owns the wide/UTF-8 conversion of lutPath) so this
 // header stays free of platform includes.
-inline void writeColorSettings(std::ostream& out,const ColorSettings& c,const std::string& lutPathUtf8,bool placement=false){
+// Day/night block: pass non-null lutDayUtf8 AND lutNightUtf8 to append it (after the
+// placement flag). Callers that pass nothing keep writing the exact v19 layout, so an
+// unchanged caller never produces a file an older reader cannot parse.
+inline void writeColorSettings(std::ostream& out,const ColorSettings& c,const std::string& lutPathUtf8,bool placement=false,
+                               const std::string* lutDayUtf8=nullptr,const std::string* lutNightUtf8=nullptr){
     out<<(c.enabled?1:0)<<' '<<c.temperature<<' '<<c.tint<<' '<<c.exposure<<' '<<c.contrast<<' '<<c.highlights<<' '<<c.shadows<<' '<<c.whites<<' '<<c.blacks<<' '
        <<c.texture<<' '<<c.clarity<<' '<<c.dehaze<<' '<<c.vibrance<<' '<<c.saturation<<' '
        <<c.paramHighlights<<' '<<c.paramLights<<' '<<c.paramDarks<<' '<<c.paramShadows<<' '
@@ -180,11 +246,20 @@ inline void writeColorSettings(std::ostream& out,const ColorSettings& c,const st
     for(float v:c.calibrationHue)out<<' '<<v;
     for(float v:c.calibrationSaturation)out<<' '<<v;
     if(placement)out<<' '<<int(c.afterNr);
+    if(lutDayUtf8&&lutNightUtf8){
+        out<<' '<<c.exposureDay<<' '<<c.exposureNight<<' '<<c.dayNightMode<<' '<<c.dayNightSensitivity<<' '<<c.dayNightSmoothing
+           <<' '<<c.dayCalibration<<' '<<c.nightCalibration<<' '<<std::quoted(*lutDayUtf8)<<' '<<std::quoted(*lutNightUtf8);
+    }
 }
 // `schemaVersion` is the *file* version: v18 files stop after the LUT reference,
-// v19 adds the per-section bypass mask. Callers pass their file's version so old
-// presets keep loading.
-inline bool readColorSettings(std::istream& in,ColorSettings& c,std::string& lutPathUtf8,int schemaVersion=19,bool placement=false){
+// v19 adds the per-section bypass mask. NOTE: PresetStore passes its own *file* version
+// here (18..45), so the version number cannot gate the day/night block. The block is
+// read if and only if BOTH lutDayUtf8 and lutNightUtf8 are non-null, i.e. when the
+// caller knows its file contains it (it mirrors the writer, which appends the block
+// when it is given both names). The names come back as UTF-8 and the caller converts
+// them to wide names exactly like lutPathUtf8.
+inline bool readColorSettings(std::istream& in,ColorSettings& c,std::string& lutPathUtf8,int schemaVersion=19,bool placement=false,
+                              std::string* lutDayUtf8=nullptr,std::string* lutNightUtf8=nullptr){
     int blackWhite=0,enabled=0;
     if(!(in>>enabled>>c.temperature>>c.tint>>c.exposure>>c.contrast>>c.highlights>>c.shadows>>c.whites>>c.blacks
         >>c.texture>>c.clarity>>c.dehaze>>c.vibrance>>c.saturation
@@ -207,6 +282,13 @@ inline bool readColorSettings(std::istream& in,ColorSettings& c,std::string& lut
     for(float& v:c.calibrationHue)if(!(in>>v))return false;
     for(float& v:c.calibrationSaturation)if(!(in>>v))return false;
     if(placement){int after=0;if(!(in>>after)||after<0||after>1)return false;c.afterNr=after!=0;}
+    if(lutDayUtf8&&lutNightUtf8){
+        std::string day,night;
+        if(!(in>>c.exposureDay>>c.exposureNight>>c.dayNightMode>>c.dayNightSensitivity>>c.dayNightSmoothing
+            >>c.dayCalibration>>c.nightCalibration>>std::quoted(day)>>std::quoted(night)))return false;
+        *lutDayUtf8=std::move(day);
+        *lutNightUtf8=std::move(night);
+    }
     return c.validate().empty();
 }
 } // namespace veyra::engine

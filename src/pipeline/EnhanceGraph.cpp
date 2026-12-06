@@ -313,9 +313,10 @@ float EnhanceGraph::outputDitherStep() const{
 }
 void EnhanceGraph::refreshColorTables(){
     auto effective=desc_.color;
-    if(!colorLutSize_&&effective.hasLut()){
-        effective.lutName={};effective.lutStrength=100;effective.lutInputSpace=engine::ColorSettings::kLutInputCineon;
+    if(!colorLutSize_&&effective.hasAnyLut()){
+        effective.clearAllLuts();effective.lutStrength=100;effective.lutInputSpace=engine::ColorSettings::kLutInputCineon;
     }
+    effective.foldDayNightExposure(effectiveDayness(desc_.color));   // day/night EV becomes one plain exposure
     colorTables_=ColorGradeTables::bake(effective);
     // Preserve the original fused-ingress table lookup, including its FP16
     // rounding. The exact exposure shortcut belongs to independent instances;
@@ -423,6 +424,45 @@ bool EnhanceGraph::setColorLut(const float* rgb,unsigned size,unsigned instance)
     return true;
 }
 
+float EnhanceGraph::effectiveDayness(const engine::ColorSettings& c) const{
+    return c.dayNightMode==1?1.0f:c.dayNightMode==2?0.0f:dayness_.load();
+}
+// Loads neutral/day/night LUTs as one set, mixes them for the current factor and uploads through the
+// normal setColorLut() path (a rebuild-time operation: the queue is drained by the caller).
+bool EnhanceGraph::loadColorLutSet(const engine::ColorLutStore& store,engine::ColorLutData& lutOut){
+    DayNightLutSet set;
+    if(!loadDayNightLuts(store,desc_.color,set))return false;
+    const float d=effectiveDayness(desc_.color);
+    std::vector<float> mixed;set.mix(d,mixed);
+    if(!setColorLut(mixed.data(),set.size()))return false;
+    lutOut.size=int(set.size());
+    colorLutMixedDayness_=d;colorDayNightLut_=std::move(set);
+    return true;
+}
+// Once per frame, before the colour tables are uploaded (render thread). Does nothing unless the
+// factor moved: the exposure tables are re-baked on a 0.4 % change, the LUT is re-mixed at most every
+// 120 ms and only when it moved by 1 %, so a static scene costs nothing.
+void EnhanceGraph::applyDayness(){
+    const float runtime=dayness_.load();
+    for(auto& instance:additionalColorInstances_)if(instance)instance->setRuntimeDayness(runtime);
+    for(auto& instance:nodeColorInstances_)if(instance)instance->setRuntimeDayness(runtime);
+    if(!colorActive_)return;
+    const float target=effectiveDayness(desc_.color);
+    if(std::fabs(target-bakedDayness_)>=0.004f){
+        bakedDayness_=target;
+        if(desc_.color.exposureDay!=0.0f||desc_.color.exposureNight!=0.0f)refreshColorTables();
+    }
+    if(colorDayNightLut_.blended()&&colorLutSize_&&colorLutPending_==0){
+        const float diff=std::fabs(target-colorLutMixedDayness_);
+        const bool atEnd=(target<=0.0f||target>=1.0f)&&diff>0.0f;
+        const auto now=std::chrono::steady_clock::now();
+        if((diff>=0.01f||atEnd)&&now>=colorLutMixNext_){
+            colorDayNightLut_.mix(target,colorLutUpload_);
+            colorLutPending_=colorLutSize_;colorLutMixedDayness_=target;colorDirty_=true;
+            colorLutMixNext_=now+std::chrono::milliseconds(120);
+        }
+    }
+}
 bool EnhanceGraph::createAdditionalColorResources(){
     additionalColorActiveCount_=0;
     for(unsigned i=0;i<desc_.additionalColorCount;++i){
@@ -432,14 +472,14 @@ bool EnhanceGraph::createAdditionalColorResources(){
         instance=std::make_unique<ColorGradeInstance>();
         if(!instance->initialize(context_.device(),ring_->slotCount()))return false;
         instance->refresh(settings);
-        if(settings.hasLut()){
+        if(settings.hasAnyLut()){
             // Ingress has already tone-mapped HDR -> SDR here. Validate against
             // the texture being graded, not the source's original transfer.
             // SDR -> RTX Video HDR also grades SDR before that later conversion.
             const bool mismatch=desc_.hdrWorking()?settings.lutInputSpace==engine::ColorSettings::kLutInputSrgb:settings.lutInputSpace==engine::ColorSettings::kLutInputPq;
             engine::ColorLutData lut;
             const engine::ColorLutStore store(runtime::userDataDirectory());
-            if(mismatch||!store.resolve(settings.lutNameString(),lut)||!lut.valid()||!instance->setLut(context_.device(),lut.rgb.data(),unsigned(lut.size))){
+            if(mismatch||!instance->loadLutSet(context_.device(),store,settings,lut)){
                 colorLutNotice_+=std::format(L" 调色实例 {} LUT 未加载：{}；其他调色继续。",i+2,mismatch?L"输入空间不匹配":L"资源不可用");
                 veyra::log::warn("color-grade",std::format("instance={} lut rejected mismatch={} name={}",i+1,mismatch,utf8Of(settings.lutNameString())));
             }else{
@@ -474,11 +514,11 @@ bool EnhanceGraph::createNodeColorResources(){
             instance=std::make_unique<ColorGradeInstance>();
             if(!instance->initialize(context_.device(),ring_->slotCount()))return false;
             instance->refresh(settings);
-            if(settings.hasLut()){
+            if(settings.hasAnyLut()){
                 const bool mismatch=desc_.hdrWorking()?settings.lutInputSpace==engine::ColorSettings::kLutInputSrgb:settings.lutInputSpace==engine::ColorSettings::kLutInputPq;
                 engine::ColorLutData lut;
                 const engine::ColorLutStore store(runtime::userDataDirectory());
-                if(mismatch||!store.resolve(settings.lutNameString(),lut)||!lut.valid()||!instance->setLut(context_.device(),lut.rgb.data(),unsigned(lut.size))){
+                if(mismatch||!instance->loadLutSet(context_.device(),store,settings,lut)){
                     colorLutNotice_+=std::format(L" 调色实例 {} LUT 未加载：{}；其他调色继续。",parameter+1,mismatch?L"输入空间不匹配":L"资源不可用");
                     veyra::log::warn("color-grade",std::format("node instance={} lut rejected mismatch={} name={}",parameter,mismatch,utf8Of(settings.lutNameString())));
                 }
@@ -1386,7 +1426,7 @@ bool EnhanceGraph::createResources()
         refreshColorTables();
         // Load the optional .cube the settings reference; a LUT that cannot be
         // resolved disables the lookup instead of sampling a placeholder.
-        if(desc_.color.hasLut()){
+        if(desc_.color.hasAnyLut()){
             // Plan v5.2: the declared input space must match the content domain.
             // A display-referred (sRGB) LUT on HDR content, or a PQ LUT on SDR
             // content, is refused here instead of being applied silently with
@@ -1404,7 +1444,7 @@ bool EnhanceGraph::createResources()
                 colorLutNotice_.clear();
                 engine::ColorLutData lut;
                 const engine::ColorLutStore store(runtime::userDataDirectory());
-                if(store.resolve(desc_.color.lutNameString(),lut)&&lut.valid()&&setColorLut(lut.rgb.data(),unsigned(lut.size))){
+                if(loadColorLutSet(store,lut)){
                     // The name must be converted once: building the log argument
                     // from lutNameString().begin() and .end() created two
                     // different temporaries, so the range constructor computed a
@@ -4634,6 +4674,7 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
     if(previewCheckpoint&&!reset)previewCheckpoint();
 
     // 2. YUV -> RGBA16F.
+    applyDayness();
     if(colorActive_&&colorDirty_&&!uploadColorTables(list,slot))return false;
     auto convertInput=[&](bool grade, ID3D12Resource* target, UINT uavSlot){
     tracker_.transition(list, target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -6772,7 +6813,7 @@ bool EnhanceGraph::applySettings(const engine::EnhancementSettings& s,const Enha
     if(s.additionalColorCount!=desc_.additionalColorCount)return false;
     for(unsigned i=0;i<s.additionalColorCount;++i){
         const auto& a=s.additionalColors[i];const auto& b=desc_.additionalColors[i];
-        if(a.enabled!=b.enabled||(a.enabled&&(a.afterNr!=b.afterNr||a.lutName!=b.lutName||a.lutInputSpace!=b.lutInputSpace)))return false;
+        if(a.enabled!=b.enabled||(a.enabled&&(a.afterNr!=b.afterNr||a.lutName!=b.lutName||a.lutDayName!=b.lutDayName||a.lutNightName!=b.lutNightName||a.lutInputSpace!=b.lutInputSpace)))return false;
     }
     // Anti-aliasing method, quality tier and temporal mode choose shaders and
     // textures (rebuild); the MLAA threshold / strength and history weights are uniforms.
@@ -6795,7 +6836,7 @@ bool EnhanceGraph::applySettings(const engine::EnhancementSettings& s,const Enha
     if(desc_.nrReusePreview&&s.nr&&(s.nrReuse!=engine::NrReuseMode::Off)!=(desc_.nrReuse!=engine::NrReuseMode::Off))return false;
     // Switching the referenced .cube re-stages a descriptor, which needs the
     // queue drained: treat it as a rebuild (parameters stay live).
-    if(s.color.enabled&&(s.color.afterNr!=desc_.color.afterNr||s.color.lutNameString()!=desc_.color.lutNameString()||s.color.lutInputSpace!=desc_.color.lutInputSpace))return false;
+    if(s.color.enabled&&(s.color.afterNr!=desc_.color.afterNr||s.color.lutNameString()!=desc_.color.lutNameString()||s.color.lutDayName!=desc_.color.lutDayName||s.color.lutNightName!=desc_.color.lutNightName||s.color.lutInputSpace!=desc_.color.lutInputSpace))return false;
     if(!setNrEnabled(s.nr))return false;
     pausedNrResidualOnly_=false;
     if(pausedNrSettings_){
@@ -7285,6 +7326,7 @@ void EnhanceGraph::shutdown()
     colorScratch_={};additionalColorActiveCount_=0;
     colorTableUploads_.clear();
     colorLutStaging_={};colorLutUpload_.clear();colorLutPending_=colorLutSize_=colorLutStagingSlot_=0;
+    colorDayNightLut_=DayNightLutSet{};colorLutMixedDayness_=bakedDayness_=-1.0f;
     colorCurveTex_.Reset();colorHueTex_.Reset();colorLumTex_.Reset();colorLutTex_.Reset();
     colorActive_=false;colorDirty_=true;colorTables_={};colorLutNotice_.clear();
     stager_={};

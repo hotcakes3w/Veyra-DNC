@@ -1607,6 +1607,10 @@ public:
     Q_INVOKABLE bool importLut(const QString& path);
     // Empty name clears the LUT from the selected Color node.
     Q_INVOKABLE bool setColourLut(const QString& name);
+    // Day/night LUT slots: 0 = neutral (both cycles), 1 = day, 2 = night.
+    Q_INVOKABLE bool setColourLutSlot(int slot, const QString& name);
+    Q_INVOKABLE void importLutDialogSlot(int slot);
+    Q_INVOKABLE bool importLutSlot(const QString& path, int slot);
     Q_INVOKABLE bool saveColourLook(const QString& name, bool replace);
     Q_INVOKABLE bool applyColourLook(int index);
     Q_INVOKABLE bool deleteColourLook(int index);
