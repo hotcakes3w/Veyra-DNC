@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
 #include <ios>
 #include <istream>
 #include <ostream>
@@ -163,6 +166,11 @@ struct ColorSettings {
         exposure=std::clamp(exposure+dayNightEv(dayness),-5.0f,5.0f);
         exposureDay=exposureNight=0.0f;
     }
+    // Back to the defaults of every day/night field (settings only; the run-time factor is not stored).
+    void clearDayNight(){
+        exposureDay=exposureNight=0.0f;dayNightMode=0;dayNightSensitivity=50.0f;dayNightSmoothing=8.0f;
+        dayCalibration=nightCalibration=kDayNightUncalibrated;lutDayName.fill(0);lutNightName.fill(0);
+    }
     // True when any day/night setting differs from its default: decides whether a stored
     // preset/look needs the extended file layout (and therefore a newer file version).
     bool usesDayNight()const{
@@ -216,21 +224,108 @@ struct ColorSettings {
     }
 };
 
-// PresetStore schema v19 (plus the optional day/night block, see below): one appended block per entry. The field order is part
+// ---------------------------------------------------------------------------------------------
+// Day/night persistence WITHOUT a new file version.
+// Every store (PresetStore, PresetLibrary, session, ColorLookStore) already writes the colour block
+// through writeColorSettings() and keeps the LUT reference as one quoted UTF-8 token. The day/night
+// settings ride in that token behind a tag: "neutral.cube|dn1|ed=..|en=..|m=..|s=..|sm=..|dc=..|nc=..|d=..|n=..".
+// '|' can never occur in a LUT file name (ColorSettings::validLutFileName rejects it), so the split is
+// unambiguous; the token is only extended when a day/night setting is in use, so every file that does
+// not use the feature stays byte-identical to what older builds wrote, and the reader strips the tag
+// before the caller sees the LUT name. Unknown keys are ignored (forward compatible).
+// ---------------------------------------------------------------------------------------------
+namespace detail {
+inline std::string utf8FromWide(const wchar_t* w){
+    std::string out;
+    for(std::size_t i=0;w[i];++i){
+        std::uint32_t cp=std::uint32_t(w[i]);
+        if constexpr(sizeof(wchar_t)==2){
+            if(cp>=0xD800&&cp<0xDC00&&w[i+1]>=0xDC00&&w[i+1]<0xE000){cp=0x10000+((cp-0xD800)<<10)+(std::uint32_t(w[i+1])-0xDC00);++i;}
+        }
+        if(cp<0x80)out+=char(cp);
+        else if(cp<0x800){out+=char(0xC0|(cp>>6));out+=char(0x80|(cp&0x3F));}
+        else if(cp<0x10000){out+=char(0xE0|(cp>>12));out+=char(0x80|((cp>>6)&0x3F));out+=char(0x80|(cp&0x3F));}
+        else{out+=char(0xF0|(cp>>18));out+=char(0x80|((cp>>12)&0x3F));out+=char(0x80|((cp>>6)&0x3F));out+=char(0x80|(cp&0x3F));}
+    }
+    return out;
+}
+inline bool wideFromUtf8(std::string_view in,std::wstring& out){
+    out.clear();
+    for(std::size_t i=0;i<in.size();){
+        const auto b=std::uint8_t(in[i]);
+        std::uint32_t cp=0;std::size_t n=0;
+        if(b<0x80){cp=b;n=1;}
+        else if((b&0xE0)==0xC0){cp=b&0x1F;n=2;}
+        else if((b&0xF0)==0xE0){cp=b&0x0F;n=3;}
+        else if((b&0xF8)==0xF0){cp=b&0x07;n=4;}
+        else return false;
+        if(i+n>in.size())return false;
+        for(std::size_t k=1;k<n;++k){const auto c=std::uint8_t(in[i+k]);if((c&0xC0)!=0x80)return false;cp=(cp<<6)|(c&0x3F);}
+        if((n==2&&cp<0x80)||(n==3&&cp<0x800)||(n==4&&cp<0x10000)||cp>0x10FFFF||(cp>=0xD800&&cp<0xE000))return false;
+        if constexpr(sizeof(wchar_t)==2){
+            if(cp>=0x10000){cp-=0x10000;out+=wchar_t(0xD800+(cp>>10));out+=wchar_t(0xDC00+(cp&0x3FF));}
+            else out+=wchar_t(cp);
+        }else out+=wchar_t(cp);
+        i+=n;
+    }
+    return true;
+}
+inline std::string dayNightPayload(const ColorSettings& c){
+    if(!c.usesDayNight())return {};
+    std::ostringstream o;o.imbue(std::locale::classic());o<<std::setprecision(std::numeric_limits<float>::max_digits10);
+    o<<"|dn1|ed="<<c.exposureDay<<"|en="<<c.exposureNight<<"|m="<<c.dayNightMode<<"|s="<<c.dayNightSensitivity
+     <<"|sm="<<c.dayNightSmoothing<<"|dc="<<c.dayCalibration<<"|nc="<<c.nightCalibration;
+    if(c.hasLutSlot(1))o<<"|d="<<utf8FromWide(c.lutDayName.data());
+    if(c.hasLutSlot(2))o<<"|n="<<utf8FromWide(c.lutNightName.data());
+    return o.str();
+}
+// Resets the day/night fields, then fills them from the tag if present. Removes the tag from `lutPath`.
+// Returns false only for a tag that is present but malformed.
+inline bool extractDayNight(ColorSettings& c,std::string& lutPath){
+    c.clearDayNight();
+    const auto pos=lutPath.find("|dn1|");
+    if(pos==std::string::npos)return true;
+    const std::string payload=lutPath.substr(pos+5);
+    lutPath.resize(pos);
+    const auto number=[](const std::string& text,float& out){
+        std::istringstream in(text);in.imbue(std::locale::classic());
+        in>>out;return !in.fail()&&in.eof();
+    };
+    std::size_t at=0;
+    while(at<=payload.size()){
+        auto end=payload.find('|',at);if(end==std::string::npos)end=payload.size();
+        const std::string token=payload.substr(at,end-at);at=end+1;
+        if(token.empty())continue;
+        const auto eq=token.find('=');if(eq==std::string::npos)return false;
+        const std::string key=token.substr(0,eq),value=token.substr(eq+1);
+        float f=0;
+        if(key=="ed"){if(!number(value,c.exposureDay))return false;}
+        else if(key=="en"){if(!number(value,c.exposureNight))return false;}
+        else if(key=="m"){if(!number(value,f)||f<0||f>2||f!=float(int(f)))return false;c.dayNightMode=int(f);}
+        else if(key=="s"){if(!number(value,c.dayNightSensitivity))return false;}
+        else if(key=="sm"){if(!number(value,c.dayNightSmoothing))return false;}
+        else if(key=="dc"){if(!number(value,c.dayCalibration))return false;}
+        else if(key=="nc"){if(!number(value,c.nightCalibration))return false;}
+        else if(key=="d"||key=="n"){
+            std::wstring wide;
+            if(!wideFromUtf8(value,wide)||!c.setLutSlot(key=="d"?1:2,wide))return false;
+        }
+    }
+    return true;
+}
+} // namespace detail
+
+// PresetStore schema v19: one appended block per entry. The field order is part
 // of the on-disk format - never reorder without a new version. The stream is
 // narrow UTF-8 (PresetStore owns the wide/UTF-8 conversion of lutPath) so this
 // header stays free of platform includes.
-// Day/night block: pass non-null lutDayUtf8 AND lutNightUtf8 to append it (after the
-// placement flag). Callers that pass nothing keep writing the exact v19 layout, so an
-// unchanged caller never produces a file an older reader cannot parse.
-inline void writeColorSettings(std::ostream& out,const ColorSettings& c,const std::string& lutPathUtf8,bool placement=false,
-                               const std::string* lutDayUtf8=nullptr,const std::string* lutNightUtf8=nullptr){
+inline void writeColorSettings(std::ostream& out,const ColorSettings& c,const std::string& lutPathUtf8,bool placement=false){
     out<<(c.enabled?1:0)<<' '<<c.temperature<<' '<<c.tint<<' '<<c.exposure<<' '<<c.contrast<<' '<<c.highlights<<' '<<c.shadows<<' '<<c.whites<<' '<<c.blacks<<' '
        <<c.texture<<' '<<c.clarity<<' '<<c.dehaze<<' '<<c.vibrance<<' '<<c.saturation<<' '
        <<c.paramHighlights<<' '<<c.paramLights<<' '<<c.paramDarks<<' '<<c.paramShadows<<' '
        <<c.splitHighlights<<' '<<c.splitMidtones<<' '<<c.splitShadows<<' '
        <<(c.blackWhite?1:0)<<' '<<c.gradingBlending<<' '<<c.gradingBalance<<' '<<c.calibrationShadowTint<<' '
-       <<c.lutStrength<<' '<<c.lutInputSpace<<' '<<std::quoted(lutPathUtf8);
+       <<c.lutStrength<<' '<<c.lutInputSpace<<' '<<std::quoted(lutPathUtf8+detail::dayNightPayload(c));
     // v19 keeps the per-section bypass after the LUT reference, so v18 files stay
     // readable (they simply have no mask) and the curves keep their positions.
     out<<' '<<c.groupBypassMask;
@@ -246,20 +341,12 @@ inline void writeColorSettings(std::ostream& out,const ColorSettings& c,const st
     for(float v:c.calibrationHue)out<<' '<<v;
     for(float v:c.calibrationSaturation)out<<' '<<v;
     if(placement)out<<' '<<int(c.afterNr);
-    if(lutDayUtf8&&lutNightUtf8){
-        out<<' '<<c.exposureDay<<' '<<c.exposureNight<<' '<<c.dayNightMode<<' '<<c.dayNightSensitivity<<' '<<c.dayNightSmoothing
-           <<' '<<c.dayCalibration<<' '<<c.nightCalibration<<' '<<std::quoted(*lutDayUtf8)<<' '<<std::quoted(*lutNightUtf8);
-    }
 }
 // `schemaVersion` is the *file* version: v18 files stop after the LUT reference,
-// v19 adds the per-section bypass mask. NOTE: PresetStore passes its own *file* version
-// here (18..45), so the version number cannot gate the day/night block. The block is
-// read if and only if BOTH lutDayUtf8 and lutNightUtf8 are non-null, i.e. when the
-// caller knows its file contains it (it mirrors the writer, which appends the block
-// when it is given both names). The names come back as UTF-8 and the caller converts
-// them to wide names exactly like lutPathUtf8.
-inline bool readColorSettings(std::istream& in,ColorSettings& c,std::string& lutPathUtf8,int schemaVersion=19,bool placement=false,
-                              std::string* lutDayUtf8=nullptr,std::string* lutNightUtf8=nullptr){
+// v19 adds the per-section bypass mask. Callers pass their file's version so old
+// presets keep loading. The day/night settings (see detail::dayNightPayload) are taken
+// out of the LUT token here, so callers keep receiving a plain LUT file name.
+inline bool readColorSettings(std::istream& in,ColorSettings& c,std::string& lutPathUtf8,int schemaVersion=19,bool placement=false){
     int blackWhite=0,enabled=0;
     if(!(in>>enabled>>c.temperature>>c.tint>>c.exposure>>c.contrast>>c.highlights>>c.shadows>>c.whites>>c.blacks
         >>c.texture>>c.clarity>>c.dehaze>>c.vibrance>>c.saturation
@@ -269,6 +356,7 @@ inline bool readColorSettings(std::istream& in,ColorSettings& c,std::string& lut
         >>c.lutStrength>>c.lutInputSpace>>std::quoted(lutPathUtf8))||(blackWhite!=0&&blackWhite!=1)||(enabled!=0&&enabled!=1))return false;
     c.enabled=enabled!=0;
     c.blackWhite=blackWhite!=0;
+    if(!detail::extractDayNight(c,lutPathUtf8))return false;
     if(schemaVersion>=19&&!(in>>c.groupBypassMask))return false;
     for(auto& curve:c.curves){
         if(!(in>>curve.count))return false;
@@ -282,13 +370,6 @@ inline bool readColorSettings(std::istream& in,ColorSettings& c,std::string& lut
     for(float& v:c.calibrationHue)if(!(in>>v))return false;
     for(float& v:c.calibrationSaturation)if(!(in>>v))return false;
     if(placement){int after=0;if(!(in>>after)||after<0||after>1)return false;c.afterNr=after!=0;}
-    if(lutDayUtf8&&lutNightUtf8){
-        std::string day,night;
-        if(!(in>>c.exposureDay>>c.exposureNight>>c.dayNightMode>>c.dayNightSensitivity>>c.dayNightSmoothing
-            >>c.dayCalibration>>c.nightCalibration>>std::quoted(day)>>std::quoted(night)))return false;
-        *lutDayUtf8=std::move(day);
-        *lutNightUtf8=std::move(night);
-    }
     return c.validate().empty();
 }
 } // namespace veyra::engine
