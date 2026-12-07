@@ -157,7 +157,7 @@ jobs:
 
       - name: Build veyra_qml_ui, virtual camera and shaders
         run: |
-          cmake --build C:\b --parallel --target veyra_qml_ui veyra_virtualcam_components
+          cmake --build C:\b --parallel --target veyra_qml_ui veyra_virtualcam_components -- -k 0
           $shaders = ninja -C C:\b -t targets all | ForEach-Object { ($_ -split ':')[0] } | Where-Object { $_ -match '^veyra_shader_' } | Sort-Object -Unique
           if ($shaders) { cmake --build C:\b --parallel --target @shaders }
 
