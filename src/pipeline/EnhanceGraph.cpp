@@ -424,6 +424,27 @@ bool EnhanceGraph::setColorLut(const float* rgb,unsigned size,unsigned instance)
     return true;
 }
 
+// Feeds the 64x36 source luma (taken before any grade, so the user's own grade cannot feed back) to the
+// day/night estimator. Time comes from the frame timestamps, so an export that runs faster than real
+// time behaves like the live preview. The last verdict survives graph rebuilds.
+void EnhanceGraph::observeDayNight(const std::vector<uint8_t>& sample,double ptsMs){
+    static std::atomic<float> lastVerdict{1.0f};
+    if(sample.size()!=64u*36u)return;
+    if(!dayNightInit_){dayNightEstimator_.reset(lastVerdict.load());dayness_.store(lastVerdict.load());dayNightInit_=true;}
+    const auto& c=desc_.color;
+    DayNightEstimator::Params p;
+    p.mode=c.dayNightMode;p.sensitivity=c.dayNightSensitivity;p.smoothingSec=c.dayNightSmoothing;
+    p.dayRef=c.dayCalibration;p.nightRef=c.nightCalibration;
+    const double previous=dayNightLastPts_;
+    dayNightLastPts_=ptsMs;
+    if(previous<0.0)return;
+    const double dt=(ptsMs-previous)/1000.0;
+    if(!(dt>0.0))return;                       // repeated or rewound timestamp: nothing new to learn
+    const auto stats=dayNightAnalyzer_.analyzeLuma8(sample.data(),64,36);
+    const float d=dayNightEstimator_.update(stats,dt,p);
+    dayness_.store(d);lastVerdict.store(d);
+    dayFeature_.store(dayNightEstimator_.currentFeature());
+}
 float EnhanceGraph::effectiveDayness(const engine::ColorSettings& c) const{
     return c.dayNightMode==1?1.0f:c.dayNightMode==2?0.0f:dayness_.load();
 }
@@ -4420,6 +4441,7 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
 
     // Both CPU source layouts feed the same bounded scene/cadence history.
     auto analyzeLuma = [&](std::vector<uint8_t>& sample) {
+        observeDayNight(sample,ptsMs);   // day/night detector: same 64x36 source luma, before any grade
         auto& hist=lumaHistogram_;std::fill(hist.begin(),hist.end(),0.0);double sad=0;
         for(auto v:sample)hist[v]+=1.0/sample.size();
         if(previousLuma_.size()==sample.size())for(size_t i=0;i<sample.size();++i)sad+=std::abs(int(sample[i])-int(previousLuma_[i]))/(255.0*sample.size());

@@ -9,6 +9,8 @@
 // on black frames and scene cuts, hysteresis, exponential smoothing driven by media time (so an
 // export that runs faster than real time reproduces the live behaviour).
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cmath>
 #include <cstddef>
 #include <deque>
@@ -20,22 +22,51 @@ struct DayNightStats {
     float topP90Luma=0.0f;      // 90th percentile luma of the top band
     float frameMeanLuma=0.0f;   // mean luma of the whole frame
     float frameDelta=0.0f;      // mean |luma - previous thumbnail luma|
+    bool black=false;           // nothing but black pixels: loading screen, pause, fade
 };
 
-// Turns an RGBA float thumbnail (linear light, 1.0 = SDR reference white) into DayNightStats.
+// Turns a small thumbnail of the SOURCE frame into DayNightStats.
+//  * analyzeLuma8(): the 64x36 8-bit luma sample the graph already takes before any grade (code values,
+//    limited range assumed: 16 = black, 235 = white, gamma ~2.2 to get back to linear light).
+//  * analyze(): an RGBA float thumbnail already in linear light (1.0 = SDR reference white).
 class DayNightAnalyzer {
 public:
     static constexpr float kTopBand=0.30f;
-    DayNightStats analyze(const float* rgba,unsigned w,unsigned h){
-        DayNightStats s;
-        if(!rgba||w<4||h<4)return s;
+    DayNightStats analyzeLuma8(const uint8_t* y,unsigned w,unsigned h){
+        if(!y||w<4||h<4)return {};
+        static const std::array<float,256> table=[]{
+            std::array<float,256> t{};
+            for(int c=0;c<256;++c)t[std::size_t(c)]=std::pow(std::clamp((float(c)-16.0f)/219.0f,0.0f,1.0f),2.2f);
+            return t;
+        }();
         const std::size_t n=std::size_t(w)*h;
         luma_.resize(n);
-        double sum=0;
+        std::uint8_t brightest=0;
+        for(std::size_t i=0;i<n;++i){luma_[i]=table[y[i]];brightest=std::max(brightest,y[i]);}
+        auto stats=finish(w,h);
+        // A dark night scene still holds a few lit pixels (lamps, HUD); a frame whose brightest pixel is
+        // within a few codes of limited-range black is a black frame, not a night.
+        stats.black=brightest<=24;
+        return stats;
+    }
+    DayNightStats analyze(const float* rgba,unsigned w,unsigned h){
+        if(!rgba||w<4||h<4)return {};
+        const std::size_t n=std::size_t(w)*h;
+        luma_.resize(n);
         for(std::size_t i=0;i<n;++i){
             const float l=0.2126f*rgba[i*4]+0.7152f*rgba[i*4+1]+0.0722f*rgba[i*4+2];
-            luma_[i]=std::isfinite(l)?std::max(l,0.0f):0.0f;sum+=luma_[i];
+            luma_[i]=std::isfinite(l)?std::max(l,0.0f):0.0f;
         }
+        auto stats=finish(w,h);
+        stats.black=*std::max_element(luma_.begin(),luma_.end())<0.0005f;
+        return stats;
+    }
+    void reset(){prev_.clear();}
+private:
+    DayNightStats finish(unsigned w,unsigned h){
+        DayNightStats s;
+        const std::size_t n=luma_.size();
+        double sum=0;for(float v:luma_)sum+=v;
         s.frameMeanLuma=float(sum/double(n));
         const unsigned rows=std::max(1u,unsigned(std::ceil(float(h)*kTopBand)));
         top_.assign(luma_.begin(),luma_.begin()+std::ptrdiff_t(std::size_t(rows)*w));
@@ -51,8 +82,6 @@ public:
         prev_=luma_;
         return s;
     }
-    void reset(){prev_.clear();}
-private:
     std::vector<float> luma_,top_,prev_;
 };
 
@@ -77,7 +106,7 @@ public:
         if(p.mode==1)return dayness_=1.0f;
         if(p.mode==2)return dayness_=0.0f;
         if(!(dt>0.0)||dt>5.0)dt=std::clamp(dt,0.0,5.0);
-        const bool black=s.frameMeanLuma<0.002f;
+        const bool black=s.black;
         const bool cut=s.frameDelta>0.25f;
         if(black||cut)freeze_=1.5;
         if(freeze_>0.0){freeze_-=dt;acc_=0;n_=0;accT_=0;return dayness_;}

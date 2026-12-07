@@ -1,5 +1,6 @@
 #pragma once
 #include "veyra/pipeline/DayNightLut.h"
+#include "veyra/pipeline/DayNightEstimator.h"
 #include "veyra/engine/EffectChain.h"
 #include <atomic>
 #include <optional>
@@ -1013,6 +1014,8 @@ public:
     // Day/night factor, 0 night .. 1 day. Thread-safe; applied on the render thread at the next frame.
     void setDayness(float d){dayness_.store(std::clamp(d,0.0f,1.0f));}
     float dayness() const { return dayness_.load(); }
+    // Detector feature (log2 of the sky luma): what "Calibrate = day / night" stores. 0 until the first verdict.
+    float dayNightFeature() const { return dayFeature_.load(); }
     // DLAA instances that pass the picture through instead (shown with the
     // colour status, like a refused LUT), and how many DLAA evaluations ran.
     const std::wstring& antiAliasNotice() const { return antiAliasNotice_; }
@@ -1291,6 +1294,11 @@ private:
     RelaxedFloat dayness_;
     float bakedDayness_=-1.0f,colorLutMixedDayness_=-1.0f;
     DayNightLutSet colorDayNightLut_;
+    DayNightAnalyzer dayNightAnalyzer_;
+    DayNightEstimator dayNightEstimator_;
+    RelaxedFloat dayFeature_;
+    double dayNightLastPts_=-1.0;
+    bool dayNightInit_=false;
     std::chrono::steady_clock::time_point colorLutMixNext_{};
     bool createColorResources();
     bool createAdditionalColorResources();
@@ -1413,6 +1421,7 @@ private:
     void refreshColorTables();
     bool uploadColorTables(ID3D12GraphicsCommandList* list,uint32_t slot);
     void applyDayness();
+    void observeDayNight(const std::vector<uint8_t>& sample,double ptsMs);
     float effectiveDayness(const engine::ColorSettings& c) const;
     bool loadColorLutSet(const engine::ColorLutStore& store,engine::ColorLutData& lutOut);
     DescriptorStager stager_;
