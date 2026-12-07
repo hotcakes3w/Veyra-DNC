@@ -373,6 +373,44 @@ ColumnLayout {
                 text:qsTr("自动：根据画面亮度判断游戏里的白天与夜晚；也可以强制白天或夜晚。")
                 color:Theme.t3;font.pixelSize:11;wrapMode:Text.WordWrap
             }
+            VRow {
+                visible:section.index===8
+                label:qsTr("检测结果")
+                RowLayout {
+                    Layout.fillWidth:true
+                    Rectangle {
+                        Layout.fillWidth:true;Layout.preferredHeight:8;radius:4
+                        color:Theme.card2;border.color:Theme.stroke;border.width:1
+                        Rectangle {
+                            width:parent.width*(panel.api.dayNightKnown?Math.max(0,Math.min(1,panel.api.dayness)):0)
+                            height:parent.height;radius:4;color:Theme.accent
+                        }
+                    }
+                    Text {
+                        text:panel.api.dayNightKnown?Math.round(panel.api.dayness*100)+" %":qsTr("等待画面")
+                        color:Theme.t2;font.pixelSize:11
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth:true;visible:section.index===8
+                VButton {
+                    objectName:"colour-daynight-calibrate-day"
+                    text:qsTr("校准为白天");ghost:true;enabled:panel.api.dayNightKnown
+                    onClicked:panel.api.calibrateDayNight(true)
+                }
+                VButton {
+                    objectName:"colour-daynight-calibrate-night"
+                    text:qsTr("校准为夜晚");ghost:true;enabled:panel.api.dayNightKnown
+                    onClicked:panel.api.calibrateDayNight(false)
+                }
+                Item {Layout.fillWidth:true}
+            }
+            Text {
+                Layout.fillWidth:true;visible:section.index===8
+                text:qsTr("在游戏的白天画面点“校准为白天”，在夜晚画面点“校准为夜晚”，让检测器记住你的采集卡看到的亮度。检测结果：0 % 为夜晚，100 % 为白天。")
+                color:Theme.t3;font.pixelSize:11;wrapMode:Text.WordWrap
+            }
             ParameterRows {
                 Layout.fillWidth:true
                 visible:section.index===0||section.index===1||section.index===7||section.index===8

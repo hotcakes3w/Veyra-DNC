@@ -4442,6 +4442,7 @@ bool EnhanceGraph::process(const AVFrame* frame, double ptsMs, bool reset, Frame
     // Both CPU source layouts feed the same bounded scene/cadence history.
     auto analyzeLuma = [&](std::vector<uint8_t>& sample) {
         observeDayNight(sample,ptsMs);   // day/night detector: same 64x36 source luma, before any grade
+        out.dayness=dayness_.load();out.dayFeature=dayFeature_.load();out.dayVerdict=dayNightEstimator_.hasVerdict();
         auto& hist=lumaHistogram_;std::fill(hist.begin(),hist.end(),0.0);double sad=0;
         for(auto v:sample)hist[v]+=1.0/sample.size();
         if(previousLuma_.size()==sample.size())for(size_t i=0;i<sample.size();++i)sad+=std::abs(int(sample[i])-int(previousLuma_[i]))/(255.0*sample.size());

@@ -400,6 +400,9 @@ class QmlPlayerBridge : public QObject {
     Q_PROPERTY(bool fgActive READ fgActive NOTIFY mediaStateChanged)
     Q_PROPERTY(bool captureRecovering READ captureRecovering NOTIFY mediaStateChanged)
     Q_PROPERTY(double captureFps READ captureFps NOTIFY telemetryChanged)
+    Q_PROPERTY(double dayness READ dayness NOTIFY telemetryChanged)
+    Q_PROPERTY(double dayNightFeature READ dayNightFeature NOTIFY telemetryChanged)
+    Q_PROPERTY(bool dayNightKnown READ dayNightKnown NOTIFY telemetryChanged)
     Q_PROPERTY(double captureDropped READ captureDropped NOTIFY telemetryChanged)
     Q_PROPERTY(QString backendWarning READ backendWarning NOTIFY mediaStateChanged)
 
@@ -1141,6 +1144,9 @@ public:
     bool fgActive() const;
     bool captureRecovering() const;
     double captureFps() const;
+    double dayness() const;
+    double dayNightFeature() const;
+    bool dayNightKnown() const;
     double captureDropped() const;
     QString backendWarning() const;
 
@@ -1611,6 +1617,8 @@ public:
     Q_INVOKABLE bool setColourLutSlot(int slot, const QString& name);
     Q_INVOKABLE void importLutDialogSlot(int slot);
     Q_INVOKABLE bool importLutSlot(const QString& path, int slot);
+    // Stores the brightness the detector currently measures as the day (true) or night (false) reference.
+    Q_INVOKABLE bool calibrateDayNight(bool day);
     Q_INVOKABLE bool saveColourLook(const QString& name, bool replace);
     Q_INVOKABLE bool applyColourLook(int index);
     Q_INVOKABLE bool deleteColourLook(int index);

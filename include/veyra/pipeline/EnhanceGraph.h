@@ -724,6 +724,7 @@ public:
         bool historyReset=false,fgRecovery=false,fgBudgetSeed=false,fgReduced=false,fgFast=false,fgMixedFallback=false,fgFastForBudget=false;
         ResetReason detectedReset=ResetReason::None;
         int measuredContentRate=0;
+        float dayness=1.0f,dayFeature=0.0f;bool dayVerdict=false;   // day/night detector (0 night .. 1 day)
         double ptsMs = 0.0;
         uint32_t videoSlot = 0;            // videoFrame[videoSlot] holds this real frame
         uint64_t videoFenceValue = 0;      // ring fence covering the video work

@@ -127,7 +127,8 @@ public:
         const float day=p.dayRef>kUncalibrated+1.0f?p.dayRef:kDefaultDay;
         const float span=std::max(std::fabs(day-night),0.5f);
         const float t=std::clamp((median_-night)/(day>=night?span:-span),0.0f,1.0f);
-        const float w=0.10f+0.30f*std::clamp(p.sensitivity,0.0f,100.0f)/100.0f;
+        // Sensitivity 0 = wide, soft transition; 100 = narrow, decisive one (default 50 = 0.25, as before).
+        const float w=0.40f-0.30f*std::clamp(p.sensitivity,0.0f,100.0f)/100.0f;
         float target=std::clamp((t-(0.5f-w))/(2.0f*w),0.0f,1.0f);
         if(std::fabs(target-dayness_)<0.03f&&target>0.0f&&target<1.0f)target=dayness_;   // dead zone
         if(!seeded_){dayness_=target;seeded_=true;return dayness_;}                       // first verdict is immediate

@@ -418,6 +418,26 @@ bool QmlPlayerBridge::setColourLut(const QString& name) {
     c.enabled = true;
     return commitColour(c);
 }
+// "Calibrate = day / night": keeps the brightness the detector measures right now (the median of the last
+// ~20 s of sky luma) as the reference for that cycle, in the settings, so presets and sessions carry it.
+bool QmlPlayerBridge::calibrateDayNight(bool day) {
+    const auto& snap = impl_->snapshot;
+    if (!snap.dayNightKnown || !std::isfinite(snap.dayNightFeature)) {
+        emit notice(tr("尚未测得昼夜亮度，请先播放画面几秒钟"), true);
+        return false;
+    }
+    auto c = selectedColourSettings();
+    (day ? c.dayCalibration : c.nightCalibration) = float(snap.dayNightFeature);
+    const float uncal = engine::ColorSettings::kDayNightUncalibrated + 1.0f;
+    if (c.dayCalibration > uncal && c.nightCalibration > uncal && std::fabs(c.dayCalibration - c.nightCalibration) < 1.0f) {
+        emit notice(tr("白天与夜晚的亮度太接近，请在更明确的场景下重新校准"), true);
+        return false;
+    }
+    if (!commitColour(c)) return false;
+    emit notice(day ? tr("已记录白天亮度") : tr("已记录夜晚亮度"), false);
+    return true;
+}
+
 // Day/night LUT slots (0 neutral, 1 day, 2 night). Same validation as setColourLut().
 bool QmlPlayerBridge::setColourLutSlot(int slot, const QString& name) {
     if (slot == 0) return setColourLut(name);
