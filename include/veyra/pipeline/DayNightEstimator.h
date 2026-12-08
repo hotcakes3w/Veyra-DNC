@@ -102,14 +102,25 @@ public:
         return 0.7f*s.topLogLuma+0.3f*std::log2(s.topP90Luma+1e-4f);
     }
     // Call every analysed frame. `dt` = media/real seconds since the previous call.
+    // The detector keeps measuring in the forced modes (1 day, 2 night), so switching back to automatic starts
+    // from an up-to-date verdict and "Calibrate" works whatever the mode; mode 3 (off) measures nothing.
     float update(const DayNightStats& s,double dt,const Params& p){
-        if(p.mode==1)return dayness_=1.0f;
-        if(p.mode==2)return dayness_=0.0f;
+        if(p.mode==3)return dayness_;
+        const float measured=measure(s,dt,p);
+        return dayness_=p.mode==1?1.0f:p.mode==2?0.0f:measured;
+    }
+    float dayness()const{return dayness_;}
+    // Smoothed detector feature, what "Calibrate = day/night" stores. NaN-free (0 before the first verdict).
+    float currentFeature()const{return seeded_?median_:0.0f;}
+    bool hasVerdict()const{return seeded_;}
+    void reset(float initial=1.0f){*this=DayNightEstimator{};dayness_=auto_=initial;}
+private:
+    float measure(const DayNightStats& s,double dt,const Params& p){
         if(!(dt>0.0)||dt>5.0)dt=std::clamp(dt,0.0,5.0);
         const bool black=s.black;
         const bool cut=s.frameDelta>0.25f;
         if(black||cut)freeze_=1.5;
-        if(freeze_>0.0){freeze_-=dt;acc_=0;n_=0;accT_=0;return dayness_;}
+        if(freeze_>0.0){freeze_-=dt;acc_=0;n_=0;accT_=0;return auto_;}
 
         acc_+=feature(s);++n_;accT_+=dt;
         if(accT_>=1.0){
@@ -117,7 +128,7 @@ public:
             if(hist_.size()>20)hist_.pop_front();
             acc_=0;n_=0;accT_=0;
         }
-        if(hist_.size()<3)return dayness_;      // not enough evidence yet
+        if(hist_.size()<3)return auto_;      // not enough evidence yet
 
         std::vector<float> v(hist_.begin(),hist_.end());
         std::nth_element(v.begin(),v.begin()+std::ptrdiff_t(v.size()/2),v.end());
@@ -127,22 +138,16 @@ public:
         const float day=p.dayRef>kUncalibrated+1.0f?p.dayRef:kDefaultDay;
         const float span=std::max(std::fabs(day-night),0.5f);
         const float t=std::clamp((median_-night)/(day>=night?span:-span),0.0f,1.0f);
-        // Sensitivity 0 = wide, soft transition; 100 = narrow, decisive one (default 50 = 0.25, as before).
+        // Sensitivity 0 = wide, soft transition; 100 = narrow, decisive one (default 50 = 0.25).
         const float w=0.40f-0.30f*std::clamp(p.sensitivity,0.0f,100.0f)/100.0f;
         float target=std::clamp((t-(0.5f-w))/(2.0f*w),0.0f,1.0f);
-        if(std::fabs(target-dayness_)<0.03f&&target>0.0f&&target<1.0f)target=dayness_;   // dead zone
-        if(!seeded_){dayness_=target;seeded_=true;return dayness_;}                       // first verdict is immediate
+        if(std::fabs(target-auto_)<0.03f&&target>0.0f&&target<1.0f)target=auto_;   // dead zone
+        if(!seeded_){auto_=target;seeded_=true;return auto_;}                       // first verdict is immediate
         const float a=1.0f-std::exp(-float(dt)/std::max(p.smoothingSec,0.1f));
-        dayness_+=(target-dayness_)*a;
-        return dayness_;
+        auto_+=(target-auto_)*a;
+        return auto_;
     }
-    float dayness()const{return dayness_;}
-    // Smoothed detector feature, what "Calibrate = day/night" stores. NaN-free (0 before the first verdict).
-    float currentFeature()const{return seeded_?median_:0.0f;}
-    bool hasVerdict()const{return seeded_;}
-    void reset(float initial=1.0f){*this=DayNightEstimator{};dayness_=initial;}
-private:
-    float dayness_=1.0f,median_=0.0f;
+    float dayness_=1.0f,auto_=1.0f,median_=0.0f;
     bool seeded_=false;
     double freeze_=0,acc_=0,accT_=0;int n_=0;
     std::deque<float> hist_;

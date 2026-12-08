@@ -72,17 +72,19 @@ public:
             return true;
         }
         unsigned n=2;
-        for(const auto* c:{dayC,nightC})if(c)n=std::max(n,unsigned(c->size));
+        for(const auto* c:{dayC,nightC,neutral})if(c)n=std::max(n,unsigned(c->size));
         auto cubeOf=[&](const engine::ColorLutData* c){return c?resampleLutCube(c->rgb,unsigned(c->size),n):identityLutCube(n);};
-        day_=cubeOf(dayC);night_=cubeOf(nightC);size_=n;
+        day_=cubeOf(dayC);night_=cubeOf(nightC);neutral_=cubeOf(neutral);size_=n;
         return true;
     }
     bool valid()const{return size_>=2;}
     bool blended()const{return blended_;}   // false: one fixed cube, nothing to fade
     unsigned size()const{return size_;}
-    // out = night*(1-d) + day*d  (d clamped to 0..1). Resizes `out`.
+    // out = night*(1-d) + day*d  (d clamped to 0..1). A negative `dayness` (detection off) gives the neutral
+    // ("Global") cube alone. Resizes `out`.
     void mix(float dayness,std::vector<float>& out)const{
         if(!blended_){out=night_;return;}
+        if(dayness<0.0f){out=neutral_;return;}
         const float d=std::clamp(dayness,0.0f,1.0f),a=1.0f-d;
         out.resize(night_.size());
         for(std::size_t i=0;i<night_.size();++i)out[i]=night_[i]*a+day_[i]*d;
@@ -90,7 +92,7 @@ public:
 private:
     unsigned size_=0;
     bool blended_=false;
-    std::vector<float> night_,day_;   // when !blended_, night_ holds the single cube
+    std::vector<float> night_,day_,neutral_;   // when !blended_, night_ holds the single cube
 };
 
 // Resolves the (up to) three LUT names of `s` through `store` (engine::ColorLutStore or any type with

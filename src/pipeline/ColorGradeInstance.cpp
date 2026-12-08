@@ -75,12 +75,12 @@ bool ColorGradeInstance::setLut(ID3D12Device* device,const float* rgb,unsigned s
     return true;
 }
 float ColorGradeInstance::effectiveDayness()const{
-    return settings_.dayNightMode==1?1.0f:settings_.dayNightMode==2?0.0f:runtimeDayness_;
+    return settings_.effectiveDayness(runtimeDayness_);
 }
 bool ColorGradeInstance::loadLutSet(ID3D12Device* device,const engine::ColorLutStore& store,const engine::ColorSettings& settings,engine::ColorLutData& sizeOut){
     DayNightLutSet set;
     if(!loadDayNightLuts(store,settings,set))return false;
-    const float d=settings.dayNightMode==1?1.0f:settings.dayNightMode==2?0.0f:runtimeDayness_;
+    const float d=settings.effectiveDayness(runtimeDayness_);
     std::vector<float> mixed;set.mix(d,mixed);
     if(!setLut(device,mixed.data(),set.size()))return false;
     sizeOut.size=int(set.size());
@@ -111,7 +111,7 @@ bool ColorGradeInstance::writeMixedLut(const std::vector<float>& rgb){
 void ColorGradeInstance::applyDayness(){
     const float target=effectiveDayness();
     if(std::fabs(target-bakedDayness_)>=0.004f){
-        if(settings_.exposureDay!=0.0f||settings_.exposureNight!=0.0f)refresh(settings_);   // records bakedDayness_
+        if(settings_.usesDayNightAdjust())refresh(settings_);   // records bakedDayness_
         else bakedDayness_=target;
     }
     if(lutSet_.blended()&&lutSize_&&!lutPending_){

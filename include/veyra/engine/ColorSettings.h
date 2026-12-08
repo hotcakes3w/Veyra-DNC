@@ -100,7 +100,7 @@ struct ColorSettings {
     // factor `dayness` (0 night .. 1 day) is a run-time value and is NOT stored.
     static constexpr float kDayNightUncalibrated=-1000.0f;
     float exposureDay=0,exposureNight=0;          // EV added to `exposure`, blended by dayness
-    int dayNightMode=0;                           // 0 automatic, 1 force day, 2 force night
+    int dayNightMode=0;                           // 0 automatic, 1 force day, 2 force night, 3 off (base values only)
     float dayNightSensitivity=50;                 // 0..100: width of the day<->night transition
     float dayNightSmoothing=8;                    // seconds (1..60): how slowly dayness follows
     float dayCalibration=kDayNightUncalibrated;   // detector feature measured at "this is day"
@@ -108,6 +108,11 @@ struct ColorSettings {
     // Optional LUTs for each cycle, same rules as lutName. An empty slot falls back
     // to the neutral LUT (lutName); with no LUT at all the slot is a plain pass-through.
     std::array<wchar_t,kLutNameChars> lutDayName{},lutNightName{};
+    // Day/night offsets of the other light and colour sliders, added to the base value and blended by dayness
+    // exactly like exposureDay/exposureNight. Order: contrast, highlights, shadows, whites, blacks,
+    // temperature, tint, vibrance, saturation (-100..100).
+    static constexpr int kDayNightAdjustCount=9;
+    std::array<float,kDayNightAdjustCount> dayAdjust{},nightAdjust{};
     // Per-section bypass (plan T3 "分组眼睛"): bit per colour page section -
     // 0 亮, 1 颜色, 2 曲线, 3 混色器, 4 颜色分级, 5 校准, 6 LUT. A bypassed section
     // is baked as neutral, so the user can A/B one group without losing its
@@ -162,14 +167,34 @@ struct ColorSettings {
     float dayNightEv(float dayness)const{return exposureNight+(exposureDay-exposureNight)*dayness;}
     // Folds the day/night exposure into `exposure` (clamped to the documented range) and zeroes
     // the pair, so the baked grade only ever sees one plain exposure value.
-    void foldDayNightExposure(float dayness){
-        exposure=std::clamp(exposure+dayNightEv(dayness),-5.0f,5.0f);
-        exposureDay=exposureNight=0.0f;
+    // Folds EVERY day/night offset (exposure and the nine sliders) into the base values and zeroes them, so the
+    // baked grade only ever sees plain values. With the detection switched off (mode 3) the offsets are dropped.
+    void foldDayNight(float dayness){
+        if(dayNightMode!=3){
+            exposure=std::clamp(exposure+dayNightEv(dayness),-5.0f,5.0f);
+            float* base[kDayNightAdjustCount]={&contrast,&highlights,&shadows,&whites,&blacks,&temperature,&tint,&vibrance,&saturation};
+            for(int i=0;i<kDayNightAdjustCount;++i){
+                const auto k=std::size_t(i);
+                *base[i]=std::clamp(*base[i]+nightAdjust[k]+(dayAdjust[k]-nightAdjust[k])*dayness,-100.0f,100.0f);
+            }
+        }
+        exposureDay=exposureNight=0.0f;dayAdjust.fill(0.0f);nightAdjust.fill(0.0f);
+    }
+    void foldDayNightExposure(float dayness){foldDayNight(dayness);}   // historical name, same behaviour
+    // The factor the colour stage uses: 1 day / 0 night when forced, the detector's value in automatic mode,
+    // -1 when the detection is off ("use the global values and the global LUT only").
+    float effectiveDayness(float detected)const{return dayNightMode==3?-1.0f:dayNightMode==1?1.0f:dayNightMode==2?0.0f:detected;}
+    // True when a day/night offset can change the baked grade (so a change of the factor needs a re-bake).
+    bool usesDayNightAdjust()const{
+        if(exposureDay!=0.0f||exposureNight!=0.0f)return true;
+        for(int i=0;i<kDayNightAdjustCount;++i)if(dayAdjust[std::size_t(i)]!=0.0f||nightAdjust[std::size_t(i)]!=0.0f)return true;
+        return false;
     }
     // Back to the defaults of every day/night field (settings only; the run-time factor is not stored).
     void clearDayNight(){
         exposureDay=exposureNight=0.0f;dayNightMode=0;dayNightSensitivity=50.0f;dayNightSmoothing=8.0f;
         dayCalibration=nightCalibration=kDayNightUncalibrated;lutDayName.fill(0);lutNightName.fill(0);
+        dayAdjust.fill(0.0f);nightAdjust.fill(0.0f);
     }
     // True when any day/night setting differs from its default: decides whether a stored
     // preset/look needs the extended file layout (and therefore a newer file version).
@@ -177,7 +202,8 @@ struct ColorSettings {
         const ColorSettings d;
         return exposureDay!=d.exposureDay||exposureNight!=d.exposureNight||dayNightMode!=d.dayNightMode||
                dayNightSensitivity!=d.dayNightSensitivity||dayNightSmoothing!=d.dayNightSmoothing||
-               dayCalibration!=d.dayCalibration||nightCalibration!=d.nightCalibration||hasLutSlot(1)||hasLutSlot(2);
+               dayCalibration!=d.dayCalibration||nightCalibration!=d.nightCalibration||hasLutSlot(1)||hasLutSlot(2)||
+               dayAdjust!=d.dayAdjust||nightAdjust!=d.nightAdjust;
     }
 
     std::string validate()const{
@@ -211,7 +237,9 @@ struct ColorSettings {
         if(lutName.back()!=0)return "lut name missing terminator";
         for(wchar_t c:lutName){if(c==0)break;if(c<32||c==L'\\'||c==L'/'||c==L':')return "lut name contains invalid characters";}
         for(float v:{exposureDay,exposureNight})if(!std::isfinite(v)||v<-5.0f||v>5.0f)return "day/night exposure out of range";
-        if(dayNightMode<0||dayNightMode>2)return "day/night mode out of range";
+        if(dayNightMode<0||dayNightMode>3)return "day/night mode out of range";
+        for(float v:dayAdjust)if(!unit(v))return "day adjustment out of range";
+        for(float v:nightAdjust)if(!unit(v))return "night adjustment out of range";
         if(!std::isfinite(dayNightSensitivity)||dayNightSensitivity<0||dayNightSensitivity>100)return "day/night sensitivity out of range";
         if(!std::isfinite(dayNightSmoothing)||dayNightSmoothing<1||dayNightSmoothing>60)return "day/night smoothing out of range";
         if(!std::isfinite(dayCalibration)||!std::isfinite(nightCalibration))return "day/night calibration invalid";
@@ -275,6 +303,13 @@ inline std::string dayNightPayload(const ColorSettings& c){
     std::ostringstream o;o.imbue(std::locale::classic());o<<std::setprecision(std::numeric_limits<float>::max_digits10);
     o<<"|dn1|ed="<<c.exposureDay<<"|en="<<c.exposureNight<<"|m="<<c.dayNightMode<<"|s="<<c.dayNightSensitivity
      <<"|sm="<<c.dayNightSmoothing<<"|dc="<<c.dayCalibration<<"|nc="<<c.nightCalibration;
+    const auto list=[&](const char* key,const std::array<float,ColorSettings::kDayNightAdjustCount>& v){
+        bool any=false;for(float x:v)any=any||x!=0.0f;
+        if(!any)return;
+        o<<'|'<<key<<'=';
+        for(std::size_t i=0;i<v.size();++i)o<<(i?",":"")<<v[i];
+    };
+    list("da",c.dayAdjust);list("na",c.nightAdjust);
     if(c.hasLutSlot(1))o<<"|d="<<utf8FromWide(c.lutDayName.data());
     if(c.hasLutSlot(2))o<<"|n="<<utf8FromWide(c.lutNightName.data());
     return o.str();
@@ -301,11 +336,22 @@ inline bool extractDayNight(ColorSettings& c,std::string& lutPath){
         float f=0;
         if(key=="ed"){if(!number(value,c.exposureDay))return false;}
         else if(key=="en"){if(!number(value,c.exposureNight))return false;}
-        else if(key=="m"){if(!number(value,f)||f<0||f>2||f!=float(int(f)))return false;c.dayNightMode=int(f);}
+        else if(key=="m"){if(!number(value,f)||f<0||f>3||f!=float(int(f)))return false;c.dayNightMode=int(f);}
         else if(key=="s"){if(!number(value,c.dayNightSensitivity))return false;}
         else if(key=="sm"){if(!number(value,c.dayNightSmoothing))return false;}
         else if(key=="dc"){if(!number(value,c.dayCalibration))return false;}
         else if(key=="nc"){if(!number(value,c.nightCalibration))return false;}
+        else if(key=="da"||key=="na"){
+            auto& dst=key=="da"?c.dayAdjust:c.nightAdjust;
+            std::size_t at2=0,n2=0;
+            while(at2<=value.size()&&n2<dst.size()){
+                auto end2=value.find(',',at2);if(end2==std::string::npos)end2=value.size();
+                if(!number(value.substr(at2,end2-at2),dst[n2]))return false;
+                ++n2;at2=end2+1;
+                if(end2==value.size())break;
+            }
+            if(n2!=dst.size())return false;
+        }
         else if(key=="d"||key=="n"){
             std::wstring wide;
             if(!wideFromUtf8(value,wide)||!c.setLutSlot(key=="d"?1:2,wide))return false;

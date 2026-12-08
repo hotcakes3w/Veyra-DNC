@@ -78,17 +78,35 @@ const ColourParam kColourParams[] = {
     {"exposureDay",    "曝光·白天（EV）", "亮", -5, 5, 0.05f},
     {"exposureNight",  "曝光·夜晚（EV）", "亮", -5, 5, 0.05f},
     {"contrast",      "对比度",        "亮",      -100,   100,   1},
+    {"contrastDay",   "对比度·白天", "亮", -100, 100, 1},
+    {"contrastNight", "对比度·夜晚", "亮", -100, 100, 1},
     {"highlights",    "高光",          "亮",      -100,   100,   1},
+    {"highlightsDay",   "高光·白天", "亮", -100, 100, 1},
+    {"highlightsNight", "高光·夜晚", "亮", -100, 100, 1},
     {"shadows",       "阴影",          "亮",      -100,   100,   1},
+    {"shadowsDay",   "阴影·白天", "亮", -100, 100, 1},
+    {"shadowsNight", "阴影·夜晚", "亮", -100, 100, 1},
     {"whites",        "白色",          "亮",      -100,   100,   1},
+    {"whitesDay",   "白色·白天", "亮", -100, 100, 1},
+    {"whitesNight", "白色·夜晚", "亮", -100, 100, 1},
     {"blacks",        "黑色",          "亮",      -100,   100,   1},
+    {"blacksDay",   "黑色·白天", "亮", -100, 100, 1},
+    {"blacksNight", "黑色·夜晚", "亮", -100, 100, 1},
     {"texture",       "纹理",          "效果",    -100,   100,   1},
     {"clarity",       "清晰度",        "效果",    -100,   100,   1},
     {"dehaze",        "去朦胧",        "效果",    -100,   100,   1},
     {"temperature",   "色温（相对）",  "颜色",    -100,   100,   1},
+    {"temperatureDay",   "色温·白天", "颜色", -100, 100, 1},
+    {"temperatureNight", "色温·夜晚", "颜色", -100, 100, 1},
     {"tint",          "色调",          "颜色",    -100,   100,   1},
+    {"tintDay",   "色调·白天", "颜色", -100, 100, 1},
+    {"tintNight", "色调·夜晚", "颜色", -100, 100, 1},
     {"vibrance",      "自然饱和度",    "颜色",    -100,   100,   1},
+    {"vibranceDay",   "自然饱和度·白天", "颜色", -100, 100, 1},
+    {"vibranceNight", "自然饱和度·夜晚", "颜色", -100, 100, 1},
     {"saturation",    "饱和度",        "颜色",    -100,   100,   1},
+    {"saturationDay",   "饱和度·白天", "颜色", -100, 100, 1},
+    {"saturationNight", "饱和度·夜晚", "颜色", -100, 100, 1},
     {"paramHighlights","参数化高光",   "曲线",    -100,   100,   1},
     {"paramLights",   "参数化亮调",    "曲线",    -100,   100,   1},
     {"paramDarks",    "参数化暗调",    "曲线",    -100,   100,   1},
@@ -134,6 +152,24 @@ float* colourScalar(engine::ColorSettings& c, const char* name) {
     if (n == "exposureNight") return &c.exposureNight;
     if (n == "dayNightSensitivity") return &c.dayNightSensitivity;
     if (n == "dayNightSmoothing") return &c.dayNightSmoothing;
+    if (n == "contrastDay") return &c.dayAdjust[0];
+    if (n == "contrastNight") return &c.nightAdjust[0];
+    if (n == "highlightsDay") return &c.dayAdjust[1];
+    if (n == "highlightsNight") return &c.nightAdjust[1];
+    if (n == "shadowsDay") return &c.dayAdjust[2];
+    if (n == "shadowsNight") return &c.nightAdjust[2];
+    if (n == "whitesDay") return &c.dayAdjust[3];
+    if (n == "whitesNight") return &c.nightAdjust[3];
+    if (n == "blacksDay") return &c.dayAdjust[4];
+    if (n == "blacksNight") return &c.nightAdjust[4];
+    if (n == "temperatureDay") return &c.dayAdjust[5];
+    if (n == "temperatureNight") return &c.nightAdjust[5];
+    if (n == "tintDay") return &c.dayAdjust[6];
+    if (n == "tintNight") return &c.nightAdjust[6];
+    if (n == "vibranceDay") return &c.dayAdjust[7];
+    if (n == "vibranceNight") return &c.nightAdjust[7];
+    if (n == "saturationDay") return &c.dayAdjust[8];
+    if (n == "saturationNight") return &c.nightAdjust[8];
     // Array parameters retain the existing engine units; no UI-only mirrors.
     const auto parts=QString::fromUtf8(name).split('.');
     bool ok=false;
@@ -332,7 +368,7 @@ bool QmlPlayerBridge::setColourOption(const QString& name,int value){
     if(name=="blackWhite"&&(value==0||value==1))c.blackWhite=value!=0;
     else if(name=="groupBypassMask"&&value>=0&&value<128)c.groupBypassMask=uint32_t(value);
     else if(name=="lutInputSpace"&&value>=0&&value<=2)c.lutInputSpace=value;
-    else if(name=="dayNightMode"&&value>=0&&value<=2)c.dayNightMode=value;
+    else if(name=="dayNightMode"&&value>=0&&value<=3)c.dayNightMode=value;
     else return false;
     return commitColour(c);
 }
@@ -346,8 +382,8 @@ bool QmlPlayerBridge::resetColourGroup(int group){
     auto c=selectedColourSettings();const engine::ColorSettings d;
     switch(group){
     case -1:{const bool enabled=c.enabled;c=d;c.enabled=enabled;break;}
-    case 0:c.exposure=c.contrast=c.highlights=c.shadows=c.whites=c.blacks=0;c.exposureDay=c.exposureNight=0;break;
-    case 1:c.temperature=c.tint=c.vibrance=c.saturation=0;break;
+    case 0:c.exposure=c.contrast=c.highlights=c.shadows=c.whites=c.blacks=0;c.exposureDay=c.exposureNight=0;for(int i=0;i<5;++i)c.dayAdjust[i]=c.nightAdjust[i]=0;break;
+    case 1:c.temperature=c.tint=c.vibrance=c.saturation=0;for(int i=5;i<9;++i)c.dayAdjust[i]=c.nightAdjust[i]=0;break;
     case 2:c.paramHighlights=c.paramLights=c.paramDarks=c.paramShadows=0;c.curves=d.curves;
         c.splitHighlights=c.splitMidtones=c.splitShadows=0;break;
     case 3:c.mixerHue=d.mixerHue;c.mixerSaturation=d.mixerSaturation;c.mixerLuminance=d.mixerLuminance;

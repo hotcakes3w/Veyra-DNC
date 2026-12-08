@@ -435,6 +435,7 @@ void EnhanceGraph::observeDayNight(const std::vector<uint8_t>& sample,double pts
     DayNightEstimator::Params p;
     p.mode=c.dayNightMode;p.sensitivity=c.dayNightSensitivity;p.smoothingSec=c.dayNightSmoothing;
     p.dayRef=c.dayCalibration;p.nightRef=c.nightCalibration;
+    if(p.mode==3)return;                       // detection switched off: nothing to measure
     const double previous=dayNightLastPts_;
     dayNightLastPts_=ptsMs;
     if(previous<0.0)return;
@@ -446,7 +447,7 @@ void EnhanceGraph::observeDayNight(const std::vector<uint8_t>& sample,double pts
     dayFeature_.store(dayNightEstimator_.currentFeature());
 }
 float EnhanceGraph::effectiveDayness(const engine::ColorSettings& c) const{
-    return c.dayNightMode==1?1.0f:c.dayNightMode==2?0.0f:dayness_.load();
+    return c.effectiveDayness(dayness_.load());
 }
 // Loads neutral/day/night LUTs as one set, mixes them for the current factor and uploads through the
 // normal setColorLut() path (a rebuild-time operation: the queue is drained by the caller).
@@ -471,7 +472,7 @@ void EnhanceGraph::applyDayness(){
     const float target=effectiveDayness(desc_.color);
     if(std::fabs(target-bakedDayness_)>=0.004f){
         bakedDayness_=target;
-        if(desc_.color.exposureDay!=0.0f||desc_.color.exposureNight!=0.0f)refreshColorTables();
+        if(desc_.color.usesDayNightAdjust())refreshColorTables();
     }
     if(colorDayNightLut_.blended()&&colorLutSize_&&colorLutPending_==0){
         const float diff=std::fabs(target-colorLutMixedDayness_);
