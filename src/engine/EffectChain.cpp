@@ -911,6 +911,7 @@ bool requiresGraphRebuild(const EnhancementSettings& savedPrevious, const Enhanc
     if (previous.hdrOutputMode != next.hdrOutputMode || previous.fgMotion != next.fgMotion ||
         previous.srMotion != next.srMotion || previous.nrMotion != next.nrMotion) return true;
     if (previous.color.lutNameString() != next.color.lutNameString()) return true;
+    if (previous.color.lutDayName != next.color.lutDayName || previous.color.lutNightName != next.color.lutNightName) return true;
     // The LUT's input space changes which table the colour stage binds.
     if (previous.color.lutInputSpace != next.color.lutInputSpace || previous.color.afterNr != next.color.afterNr) return true;
     // Anti-aliasing: method, tier and temporal mode decide the passes and textures.
@@ -927,7 +928,7 @@ bool requiresGraphRebuild(const EnhancementSettings& savedPrevious, const Enhanc
     for(uint32_t i=0;i<std::min(next.additionalColorCount,kMaxColorInstances-1);++i){
         const auto& a=previous.additionalColors[i];
         const auto& b=next.additionalColors[i];
-        if(a.enabled!=b.enabled||a.afterNr!=b.afterNr||a.lutName!=b.lutName||a.lutInputSpace!=b.lutInputSpace)return true;
+        if(a.enabled!=b.enabled||a.afterNr!=b.afterNr||a.lutName!=b.lutName||a.lutDayName!=b.lutDayName||a.lutNightName!=b.lutNightName||a.lutInputSpace!=b.lutInputSpace)return true;
     }
     // Arbitrary inter-effect node ordering remains the separate P3 executor.
     return false;

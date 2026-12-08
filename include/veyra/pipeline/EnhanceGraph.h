@@ -1,4 +1,6 @@
 #pragma once
+#include "veyra/pipeline/DayNightLut.h"
+#include "veyra/pipeline/DayNightEstimator.h"
 #include "veyra/engine/EffectChain.h"
 #include <atomic>
 #include <optional>
@@ -724,6 +726,7 @@ public:
         bool historyReset=false,fgRecovery=false,fgBudgetSeed=false,fgReduced=false,fgFast=false,fgMixedFallback=false,fgFastForBudget=false;
         ResetReason detectedReset=ResetReason::None;
         int measuredContentRate=0;
+        float dayness=1.0f,dayFeature=0.0f;bool dayVerdict=false;   // day/night detector (0 night .. 1 day)
         double ptsMs = 0.0;
         uint32_t videoSlot = 0;            // videoFrame[videoSlot] holds this real frame
         uint64_t videoFenceValue = 0;      // ring fence covering the video work
@@ -1014,6 +1017,11 @@ public:
     // does not match the content domain). The engine surfaces this in the
     // status panel so the refusal is visible, not only logged.
     const std::wstring& colorLutNotice() const { return colorLutNotice_; }
+    // Day/night factor, 0 night .. 1 day. Thread-safe; applied on the render thread at the next frame.
+    void setDayness(float d){dayness_.store(std::clamp(d,0.0f,1.0f));}
+    float dayness() const { return dayness_.load(); }
+    // Detector feature (log2 of the sky luma): what "Calibrate = day / night" stores. 0 until the first verdict.
+    float dayNightFeature() const { return dayFeature_.load(); }
     // DLAA instances that pass the picture through instead (shown with the
     // colour status, like a refused LUT), and how many DLAA evaluations ran.
     const std::wstring& antiAliasNotice() const { return antiAliasNotice_; }
@@ -1292,6 +1300,15 @@ private:
     unsigned colorLutPending_=0;
     std::array<ComPtr<ID3D12Resource>,2> colorLutStaging_{};
     unsigned colorLutStagingSlot_=0;
+    RelaxedFloat dayness_;
+    float bakedDayness_=-1.0f,colorLutMixedDayness_=-1.0f;
+    DayNightLutSet colorDayNightLut_;
+    DayNightAnalyzer dayNightAnalyzer_;
+    DayNightEstimator dayNightEstimator_;
+    RelaxedFloat dayFeature_;
+    double dayNightLastPts_=-1.0;
+    bool dayNightInit_=false;
+    std::chrono::steady_clock::time_point colorLutMixNext_{};
     bool createColorResources();
     bool createAdditionalColorResources();
     bool createNodeColorResources();
@@ -1412,6 +1429,10 @@ private:
     }
     void refreshColorTables();
     bool uploadColorTables(ID3D12GraphicsCommandList* list,uint32_t slot);
+    void applyDayness();
+    void observeDayNight(const std::vector<uint8_t>& sample,double ptsMs);
+    float effectiveDayness(const engine::ColorSettings& c) const;
+    bool loadColorLutSet(const engine::ColorLutStore& store,engine::ColorLutData& lutOut);
     DescriptorStager stager_;
     Microsoft::WRL::ComPtr<ID3D12Resource> sourceReferences_[2],baseReferences_[2];
     StateTracker tracker_;

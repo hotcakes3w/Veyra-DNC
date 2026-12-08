@@ -205,6 +205,7 @@ struct PlayerSnapshot {
     uint64_t scanoutDisplayed=0,scanoutDrops=0,scanoutRepeats=0,scanoutMultiRepeats=0;
     bool displayLockActive=false;
     uint32_t flowPerf=0;int contentFps=0;
+    float dayness=1.0f,dayNightFeature=0.0f;bool dayNightKnown=false;
     uint64_t frames=0,generated=0;
     uint64_t captureReceived=0,captureDropped=0,nrEvaluated=0,nvofExecuted=0;
     uint64_t captureRateSkipped=0,processedCompleted=0;

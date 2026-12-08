@@ -215,6 +215,9 @@ bool QmlPlayerBridge::srActive() const { return impl_->snapshot.srActive; }
 bool QmlPlayerBridge::fgActive() const { return impl_->snapshot.fgActive; }
 bool QmlPlayerBridge::captureRecovering() const { return impl_->snapshot.captureRecovering; }
 double QmlPlayerBridge::captureFps() const { return impl_->snapshot.captureFps; }
+double QmlPlayerBridge::dayness() const { return impl_->snapshot.dayness; }
+double QmlPlayerBridge::dayNightFeature() const { return impl_->snapshot.dayNightFeature; }
+bool QmlPlayerBridge::dayNightKnown() const { return impl_->snapshot.dayNightKnown; }
 double QmlPlayerBridge::captureDropped() const { return double(impl_->snapshot.captureDropped); }
 QString QmlPlayerBridge::backendWarning() const {
     const auto& snapshot=impl_->snapshot;

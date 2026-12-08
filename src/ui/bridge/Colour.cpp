@@ -75,18 +75,38 @@ struct ColourParam {
 // Names match ColorSettings' own members; the mixer bands are indexed.
 const ColourParam kColourParams[] = {
     {"exposure",      "曝光（EV）",    "亮",       -5,     5,   0.05f},
+    {"exposureDay",    "曝光·白天（EV）", "亮", -5, 5, 0.05f},
+    {"exposureNight",  "曝光·夜晚（EV）", "亮", -5, 5, 0.05f},
     {"contrast",      "对比度",        "亮",      -100,   100,   1},
+    {"contrastDay",   "对比度·白天", "亮", -100, 100, 1},
+    {"contrastNight", "对比度·夜晚", "亮", -100, 100, 1},
     {"highlights",    "高光",          "亮",      -100,   100,   1},
+    {"highlightsDay",   "高光·白天", "亮", -100, 100, 1},
+    {"highlightsNight", "高光·夜晚", "亮", -100, 100, 1},
     {"shadows",       "阴影",          "亮",      -100,   100,   1},
+    {"shadowsDay",   "阴影·白天", "亮", -100, 100, 1},
+    {"shadowsNight", "阴影·夜晚", "亮", -100, 100, 1},
     {"whites",        "白色",          "亮",      -100,   100,   1},
+    {"whitesDay",   "白色·白天", "亮", -100, 100, 1},
+    {"whitesNight", "白色·夜晚", "亮", -100, 100, 1},
     {"blacks",        "黑色",          "亮",      -100,   100,   1},
+    {"blacksDay",   "黑色·白天", "亮", -100, 100, 1},
+    {"blacksNight", "黑色·夜晚", "亮", -100, 100, 1},
     {"texture",       "纹理",          "效果",    -100,   100,   1},
     {"clarity",       "清晰度",        "效果",    -100,   100,   1},
     {"dehaze",        "去朦胧",        "效果",    -100,   100,   1},
     {"temperature",   "色温（相对）",  "颜色",    -100,   100,   1},
+    {"temperatureDay",   "色温·白天", "颜色", -100, 100, 1},
+    {"temperatureNight", "色温·夜晚", "颜色", -100, 100, 1},
     {"tint",          "色调",          "颜色",    -100,   100,   1},
+    {"tintDay",   "色调·白天", "颜色", -100, 100, 1},
+    {"tintNight", "色调·夜晚", "颜色", -100, 100, 1},
     {"vibrance",      "自然饱和度",    "颜色",    -100,   100,   1},
+    {"vibranceDay",   "自然饱和度·白天", "颜色", -100, 100, 1},
+    {"vibranceNight", "自然饱和度·夜晚", "颜色", -100, 100, 1},
     {"saturation",    "饱和度",        "颜色",    -100,   100,   1},
+    {"saturationDay",   "饱和度·白天", "颜色", -100, 100, 1},
+    {"saturationNight", "饱和度·夜晚", "颜色", -100, 100, 1},
     {"paramHighlights","参数化高光",   "曲线",    -100,   100,   1},
     {"paramLights",   "参数化亮调",    "曲线",    -100,   100,   1},
     {"paramDarks",    "参数化暗调",    "曲线",    -100,   100,   1},
@@ -98,6 +118,8 @@ const ColourParam kColourParams[] = {
     {"gradingBalance","平衡",          "颜色分级", -100,   100,   1},
     {"calibrationShadowTint","阴影色调","校准",    -100,   100,   1},
     {"lutStrength",   "LUT 强度",      "LUT",        0,   100,   1},
+    {"dayNightSensitivity", "昼夜灵敏度",   "昼夜", 0, 100, 1},
+    {"dayNightSmoothing",   "昼夜平滑（秒）", "昼夜", 1, 60, 1},
 };
 
 float* colourScalar(engine::ColorSettings& c, const char* name) {
@@ -126,6 +148,28 @@ float* colourScalar(engine::ColorSettings& c, const char* name) {
     if (n == "gradingBalance") return &c.gradingBalance;
     if (n == "calibrationShadowTint") return &c.calibrationShadowTint;
     if (n == "lutStrength") return &c.lutStrength;
+    if (n == "exposureDay") return &c.exposureDay;
+    if (n == "exposureNight") return &c.exposureNight;
+    if (n == "dayNightSensitivity") return &c.dayNightSensitivity;
+    if (n == "dayNightSmoothing") return &c.dayNightSmoothing;
+    if (n == "contrastDay") return &c.dayAdjust[0];
+    if (n == "contrastNight") return &c.nightAdjust[0];
+    if (n == "highlightsDay") return &c.dayAdjust[1];
+    if (n == "highlightsNight") return &c.nightAdjust[1];
+    if (n == "shadowsDay") return &c.dayAdjust[2];
+    if (n == "shadowsNight") return &c.nightAdjust[2];
+    if (n == "whitesDay") return &c.dayAdjust[3];
+    if (n == "whitesNight") return &c.nightAdjust[3];
+    if (n == "blacksDay") return &c.dayAdjust[4];
+    if (n == "blacksNight") return &c.nightAdjust[4];
+    if (n == "temperatureDay") return &c.dayAdjust[5];
+    if (n == "temperatureNight") return &c.nightAdjust[5];
+    if (n == "tintDay") return &c.dayAdjust[6];
+    if (n == "tintNight") return &c.nightAdjust[6];
+    if (n == "vibranceDay") return &c.dayAdjust[7];
+    if (n == "vibranceNight") return &c.nightAdjust[7];
+    if (n == "saturationDay") return &c.dayAdjust[8];
+    if (n == "saturationNight") return &c.nightAdjust[8];
     // Array parameters retain the existing engine units; no UI-only mirrors.
     const auto parts=QString::fromUtf8(name).split('.');
     bool ok=false;
@@ -302,6 +346,10 @@ QVariantMap QmlPlayerBridge::colourStateAt(int index) const {
         {"saturation",double(wheel.saturation)},{"luminance",double(wheel.luminance)}};
     out["curves"]=curves;out["curveSamples"]=samples;out["grading"]=wheels;
     out["lutName"]=QString::fromStdWString(c.lutNameString());out["lutInputSpace"]=c.lutInputSpace;
+    out["lutDayName"]=QString::fromStdWString(c.lutSlotString(1));out["lutNightName"]=QString::fromStdWString(c.lutSlotString(2));
+    out["dayNightMode"]=c.dayNightMode;
+    out["dayCalibrated"]=c.dayCalibration>engine::ColorSettings::kDayNightUncalibrated+1.0f;
+    out["nightCalibrated"]=c.nightCalibration>engine::ColorSettings::kDayNightUncalibrated+1.0f;
     return out;
 }
 bool QmlPlayerBridge::setColourCurve(int channel,const QVariantList& points){
@@ -320,6 +368,7 @@ bool QmlPlayerBridge::setColourOption(const QString& name,int value){
     if(name=="blackWhite"&&(value==0||value==1))c.blackWhite=value!=0;
     else if(name=="groupBypassMask"&&value>=0&&value<128)c.groupBypassMask=uint32_t(value);
     else if(name=="lutInputSpace"&&value>=0&&value<=2)c.lutInputSpace=value;
+    else if(name=="dayNightMode"&&value>=0&&value<=3)c.dayNightMode=value;
     else return false;
     return commitColour(c);
 }
@@ -333,16 +382,18 @@ bool QmlPlayerBridge::resetColourGroup(int group){
     auto c=selectedColourSettings();const engine::ColorSettings d;
     switch(group){
     case -1:{const bool enabled=c.enabled;c=d;c.enabled=enabled;break;}
-    case 0:c.exposure=c.contrast=c.highlights=c.shadows=c.whites=c.blacks=0;break;
-    case 1:c.temperature=c.tint=c.vibrance=c.saturation=0;break;
+    case 0:c.exposure=c.contrast=c.highlights=c.shadows=c.whites=c.blacks=0;c.exposureDay=c.exposureNight=0;for(int i=0;i<5;++i)c.dayAdjust[i]=c.nightAdjust[i]=0;break;
+    case 1:c.temperature=c.tint=c.vibrance=c.saturation=0;for(int i=5;i<9;++i)c.dayAdjust[i]=c.nightAdjust[i]=0;break;
     case 2:c.paramHighlights=c.paramLights=c.paramDarks=c.paramShadows=0;c.curves=d.curves;
         c.splitHighlights=c.splitMidtones=c.splitShadows=0;break;
     case 3:c.mixerHue=d.mixerHue;c.mixerSaturation=d.mixerSaturation;c.mixerLuminance=d.mixerLuminance;
         c.blackWhite=d.blackWhite;c.blackWhiteMix=d.blackWhiteMix;break;
     case 4:c.grading=d.grading;c.gradingBlending=d.gradingBlending;c.gradingBalance=0;break;
     case 5:c.calibrationShadowTint=0;c.calibrationHue=d.calibrationHue;c.calibrationSaturation=d.calibrationSaturation;break;
-    case 6:c.clearLut();c.lutStrength=d.lutStrength;c.lutInputSpace=d.lutInputSpace;break;
+    case 6:c.clearAllLuts();c.lutStrength=d.lutStrength;c.lutInputSpace=d.lutInputSpace;break;
     case 7:c.texture=c.clarity=c.dehaze=0;break;
+    case 8:c.dayNightMode=d.dayNightMode;c.dayNightSensitivity=d.dayNightSensitivity;c.dayNightSmoothing=d.dayNightSmoothing;
+        c.dayCalibration=d.dayCalibration;c.nightCalibration=d.nightCalibration;break;
     default:return false;
     }
     if(group>=0&&group<7)c.groupBypassMask&=~(1u<<group);
@@ -403,6 +454,68 @@ bool QmlPlayerBridge::setColourLut(const QString& name) {
     c.enabled = true;
     return commitColour(c);
 }
+// "Calibrate = day / night": keeps the brightness the detector measures right now (the median of the last
+// ~20 s of sky luma) as the reference for that cycle, in the settings, so presets and sessions carry it.
+bool QmlPlayerBridge::calibrateDayNight(bool day) {
+    const auto& snap = impl_->snapshot;
+    if (!snap.dayNightKnown || !std::isfinite(snap.dayNightFeature)) {
+        emit notice(tr("尚未测得昼夜亮度，请先播放画面几秒钟"), true);
+        return false;
+    }
+    auto c = selectedColourSettings();
+    (day ? c.dayCalibration : c.nightCalibration) = float(snap.dayNightFeature);
+    const float uncal = engine::ColorSettings::kDayNightUncalibrated + 1.0f;
+    if (c.dayCalibration > uncal && c.nightCalibration > uncal && std::fabs(c.dayCalibration - c.nightCalibration) < 1.0f) {
+        emit notice(tr("白天与夜晚的亮度太接近，请在更明确的场景下重新校准"), true);
+        return false;
+    }
+    if (!commitColour(c)) return false;
+    emit notice(day ? tr("已记录白天亮度") : tr("已记录夜晚亮度"), false);
+    return true;
+}
+
+// Day/night LUT slots (0 neutral, 1 day, 2 night). Same validation as setColourLut().
+bool QmlPlayerBridge::setColourLutSlot(int slot, const QString& name) {
+    if (slot == 0) return setColourLut(name);
+    if (slot < 0 || slot > 2) return false;
+    auto c = selectedColourSettings();
+    if (name.isEmpty()) { c.clearLutSlot(slot); return commitColour(c); }
+    const engine::ColorLutStore store(runtime::userDataDirectory());
+    engine::ColorLutData data;
+    if (!store.validName(name.toStdWString()) || !store.resolve(name.toStdWString(), data) || !data.valid()) {
+        emit notice(tr("LUT 不可用：%1").arg(name), true);
+        return false;
+    }
+    if (!c.setLutSlot(slot, name.toStdWString())) { emit notice(tr("LUT 名称过长"), true); return false; }
+    if (c.lutStrength <= 0.0f) c.lutStrength = 100.0f;
+    c.enabled = true;
+    return commitColour(c);
+}
+
+bool QmlPlayerBridge::importLutSlot(const QString& path, int slot) {
+    if (slot == 0) return importLut(path);
+    if (slot < 0 || slot > 2) return false;
+    if (impl_->colourIndex() < 0) { emit notice(tr("处理链中没有调色节点，无法使用 LUT"), true); return false; }
+    const engine::ColorLutStore store(runtime::userDataDirectory());
+    std::wstring name; std::string error;
+    if (!store.importFile(std::filesystem::path(path.toStdWString()), name, error) || name.empty()) {
+        veyra::log::warn("ui-colour", std::format("lut import rejected slot={} path={} error={}", slot, path.toStdString(), error));
+        emit notice(tr("LUT 导入失败：%1").arg(uiText(std::string_view(error))), true);
+        return false;
+    }
+    veyra::log::info("ui-colour", std::format("lut imported slot={} name={}", slot, QString::fromStdWString(name).toStdString()));
+    emit colourLibraryChanged();
+    const bool applied = setColourLutSlot(slot, QString::fromStdWString(name));
+    if (applied) emit notice(tr("已导入并使用 LUT：%1").arg(QString::fromStdWString(name)), false);
+    return applied;
+}
+
+void QmlPlayerBridge::importLutDialogSlot(int slot) {
+    const QString path = QFileDialog::getOpenFileName(nullptr, tr("导入 .cube LUT"), QString(),
+        tr("Cube LUT (*.cube);;所有文件 (*.*)"));
+    if (!path.isEmpty()) importLutSlot(path, slot);
+}
+
 bool QmlPlayerBridge::saveColourLook(const QString& name, bool replace) {
     const QString trimmed = name.trimmed();
     if (trimmed.isEmpty() || trimmed.size() > 48) { emit notice(tr("颜色预设名称需为 1–48 个字符"), true); return false; }
@@ -433,6 +546,15 @@ bool QmlPlayerBridge::applyColourLook(int index) {
         engine::ColorLutData data;
         if (!luts.resolve(colour.lutNameString(), data)) {
             emit notice(tr("预设引用的 LUT 不存在：%1，未应用").arg(QString::fromStdWString(colour.lutNameString())), true);
+            return false;
+        }
+    }
+    for(int slot=1;slot<3;++slot){
+        if(!colour.hasLutSlot(slot))continue;
+        const engine::ColorLutStore slotLuts(runtime::userDataDirectory());
+        engine::ColorLutData slotData;
+        if(!slotLuts.resolve(colour.lutSlotString(slot),slotData)){
+            emit notice(tr("预设引用的 LUT 不存在：%1，未应用").arg(QString::fromStdWString(colour.lutSlotString(slot))),true);
             return false;
         }
     }

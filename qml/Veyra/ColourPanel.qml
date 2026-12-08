@@ -23,10 +23,11 @@ ColumnLayout {
     property bool compact:false
     // The tab redraw staggers this column's cards (ProPage M31).
     readonly property Item sectionColumn:panel
-    readonly property var sectionCounts:[6,4,1,1,3,7,3,3]
-    readonly property var sections:[qsTr("亮"),qsTr("颜色"),qsTr("曲线"),qsTr("混色器"),qsTr("颜色分级"),qsTr("校准"),"LUT",qsTr("效果")]
-    readonly property var light:["exposure","contrast","highlights","shadows","whites","blacks"]
-    readonly property var colour:["temperature","tint","vibrance","saturation"]
+    readonly property var sectionCounts:[18,12,1,1,3,7,5,3,3]
+    readonly property var sectionOrder:[8,0,1,2,3,4,5,6,7]   // on screen: Jour/Nuit first
+    readonly property var sections:[qsTr("亮"),qsTr("颜色"),qsTr("曲线"),qsTr("混色器"),qsTr("颜色分级"),qsTr("校准"),"LUT",qsTr("效果"),qsTr("昼夜")]
+    readonly property var light:["exposure","exposureDay","exposureNight","contrast","contrastDay","contrastNight","highlights","highlightsDay","highlightsNight","shadows","shadowsDay","shadowsNight","whites","whitesDay","whitesNight","blacks","blacksDay","blacksNight"]
+    readonly property var colour:["temperature","temperatureDay","temperatureNight","tint","tintDay","tintNight","vibrance","vibranceDay","vibranceNight","saturation","saturationDay","saturationNight"]
     readonly property var parametric:["paramHighlights","paramLights","paramDarks","paramShadows","splitHighlights","splitMidtones","splitShadows"]
     spacing:6
     Gradient {id:temperatureTrack;orientation:Gradient.Horizontal
@@ -328,49 +329,111 @@ ColumnLayout {
         }
     }
     Repeater {
-        model:8
+        model:9
         delegate:VAccordion {
             id: section
+            readonly property int idx:panel.sectionOrder[index]
             required property int index
-            objectName:"colour-section-"+index
+            objectName:"colour-section-"+section.idx
             Layout.fillWidth:true
-            title:panel.sections[index];glyph:"palette";hue:"#E0C341"
-            summary:panel.compact?panel.sectionCounts[index]+qsTr(" 项"):""
-            open:!panel.compact&&index<2
+            title:panel.sections[section.idx];glyph:"palette";hue:"#E0C341"
+            summary:panel.compact?panel.sectionCounts[section.idx]+qsTr(" 项"):""
+            open:!panel.compact&&section.idx<2
             enabledSwitch:false
             compactHeader:true
-            bypassed:index<7&&(panel.state.groupBypassMask&(1<<index))!==0
+            bypassed:section.idx<7&&(panel.state.groupBypassMask&(1<<section.idx))!==0
             headerLeadingActions: [
                 VButton {
-                    objectName:"colour-bypass-"+section.index
-                    visible:section.index<7
+                    objectName:"colour-bypass-"+section.idx
+                    visible:section.idx<7
                     icon:true;iconName:section.bypassed?"eyeoff":"eye"
                     ghost:true;implicitWidth:24;implicitHeight:24;radius:7
-                    Accessible.name:panel.sections[section.index]+(section.bypassed?qsTr(" · 恢复"):qsTr(" · 旁路"))
-                    onClicked:panel.api.setColourOption("groupBypassMask",panel.state.groupBypassMask^(1<<section.index))
+                    Accessible.name:panel.sections[section.idx]+(section.bypassed?qsTr(" · 恢复"):qsTr(" · 旁路"))
+                    onClicked:panel.api.setColourOption("groupBypassMask",panel.state.groupBypassMask^(1<<section.idx))
                 }
             ]
             headerActions: [
                 VButton {
-                    objectName:"colour-reset-"+section.index
+                    objectName:"colour-reset-"+section.idx
                     icon:true;iconName:"reset";ghost:true;implicitWidth:26;implicitHeight:26
-                    Accessible.name:panel.sections[section.index]+qsTr(" · 还原")
-                    onClicked:panel.api.resetColourGroup(section.index)
+                    Accessible.name:panel.sections[section.idx]+qsTr(" · 还原")
+                    onClicked:panel.api.resetColourGroup(section.idx)
                 }
             ]
-            ParameterRows {
-                Layout.fillWidth:true
-                visible:section.index===0||section.index===1||section.index===7
-                keys:section.index===0?panel.light:section.index===1?panel.colour:
-                    section.index===7?["texture","clarity","dehaze"]:[]
+            VRow {
+                visible:section.idx===8
+                label:qsTr("昼夜检测")
+                VSeg {
+                    objectName:"colour-daynight-mode"
+                    options:[{id:"3",label:qsTr("昼夜检测·关闭")},{id:"0",label:qsTr("自动")},{id:"1",label:qsTr("白天")},{id:"2",label:qsTr("夜晚")}]
+                    current:String(panel.state.dayNightMode)
+                    onPicked:id=>panel.api.setColourOption("dayNightMode",Number(id))
+                }
             }
             Text {
-                Layout.fillWidth:true;visible:section.index===1
+                Layout.fillWidth:true;visible:section.idx===8
+                text:qsTr("自动：根据画面亮度判断游戏里的白天与夜晚；也可以强制白天或夜晚。")
+                color:Theme.t3;font.pixelSize:11;wrapMode:Text.WordWrap
+            }
+            ColumnLayout {
+                Layout.fillWidth:true;visible:section.idx===8;spacing:4
+                RowLayout {
+                    Layout.fillWidth:true
+                    Text {text:qsTr("检测结果");color:Theme.t2;font.pixelSize:12}
+                    Item {Layout.fillWidth:true}
+                    Text {
+                        text:panel.state.dayNightMode===3?qsTr("昼夜检测·关闭")
+                            :(panel.state.dayNightMode===1||panel.state.dayNightMode===2||panel.api.dayNightKnown)?Math.round(panel.api.dayness*100)+" %":qsTr("等待画面")
+                        color:Theme.t1;font.pixelSize:12
+                    }
+                }
+                Rectangle {
+                    Layout.fillWidth:true;Layout.preferredHeight:12;radius:6
+                    color:Theme.card2;border.color:Theme.stroke;border.width:1
+                    Rectangle {
+                        readonly property bool shown:panel.state.dayNightMode===1||panel.state.dayNightMode===2||(panel.state.dayNightMode===0&&panel.api.dayNightKnown)
+                        x:1;y:1;height:parent.height-2;radius:5;color:Theme.accent
+                        width:shown?Math.max(0,(parent.width-2)*Math.max(0,Math.min(1,panel.api.dayness))):0
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth:true
+                    Text {text:qsTr("夜晚")+" · 0 %";color:Theme.t3;font.pixelSize:11}
+                    Item {Layout.fillWidth:true}
+                    Text {text:qsTr("白天")+" · 100 %";color:Theme.t3;font.pixelSize:11}
+                }
+            }
+            RowLayout {
+                Layout.fillWidth:true;visible:section.idx===8
+                Item {Layout.fillWidth:true}
+                VSeg {
+                    objectName:"colour-daynight-calibrate"
+                    enabled:panel.api.dayNightKnown&&panel.state.dayNightMode!==3
+                    options:[{id:"day",label:qsTr("校准为白天")},{id:"night",label:qsTr("校准为夜晚")}]
+                    current:""
+                    onPicked:id=>panel.api.calibrateDayNight(id==="day")
+                }
+                Item {Layout.fillWidth:true}
+            }
+            Text {
+                Layout.fillWidth:true;visible:section.idx===8
+                text:qsTr("在游戏的白天画面点“校准为白天”，在夜晚画面点“校准为夜晚”，让检测器记住你的采集卡看到的亮度。检测结果：0 % 为夜晚，100 % 为白天。")
+                color:Theme.t3;font.pixelSize:11;wrapMode:Text.WordWrap
+            }
+            ParameterRows {
+                Layout.fillWidth:true
+                visible:section.idx===0||section.idx===1||section.idx===7||section.idx===8
+                keys:section.idx===0?panel.light:section.idx===1?panel.colour:
+                    section.idx===7?["texture","clarity","dehaze"]:
+                    section.idx===8?["dayNightSensitivity","dayNightSmoothing"]:[]
+            }
+            Text {
+                Layout.fillWidth:true;visible:section.idx===1
                 text:qsTr("色温为相对值；采集卡没有拍摄白平衡。")
                 color:Theme.t3;font.pixelSize:11;wrapMode:Text.WordWrap
             }
             Loader {
-                Layout.fillWidth:true;active:section.index===2&&panel.visible&&section.open;visible:active
+                Layout.fillWidth:true;active:section.idx===2&&panel.visible&&section.open;visible:active
                 sourceComponent:ColumnLayout {
                 VSeg {
                     objectName:"colour-curve-mode"
@@ -387,7 +450,7 @@ ColumnLayout {
                 }
             }
             Loader {
-                Layout.fillWidth:true;active:section.index===3&&panel.visible&&section.open;visible:active
+                Layout.fillWidth:true;active:section.idx===3&&panel.visible&&section.open;visible:active
                 sourceComponent:ColourMixer {
                 objectName:"colour-mixer"
                 state:panel.state
@@ -396,7 +459,7 @@ ColumnLayout {
                 }
             }
             Loader {
-                Layout.fillWidth:true;active:section.index===4&&panel.visible&&section.open;visible:active
+                Layout.fillWidth:true;active:section.idx===4&&panel.visible&&section.open;visible:active
                 sourceComponent:ColumnLayout {
                 GridLayout {
                     Layout.fillWidth:true;columns:2;columnSpacing:14;rowSpacing:14
@@ -419,30 +482,65 @@ ColumnLayout {
                 }
             }
             ParameterRows {
-                Layout.fillWidth:true;visible:section.index===5
-                keys:section.index===5?["calibrationShadowTint","calibrationHue.0","calibrationSaturation.0","calibrationHue.1","calibrationSaturation.1","calibrationHue.2","calibrationSaturation.2"]:[]
+                Layout.fillWidth:true;visible:section.idx===5
+                keys:section.idx===5?["calibrationShadowTint","calibrationHue.0","calibrationSaturation.0","calibrationHue.1","calibrationSaturation.1","calibrationHue.2","calibrationSaturation.2"]:[]
             }
             Loader {
-                Layout.fillWidth:true;active:section.index===6&&panel.visible&&section.open;visible:active
+                Layout.fillWidth:true;active:section.idx===6&&panel.visible&&section.open;visible:active
                 sourceComponent:ColumnLayout {
                 VRow {
-                    label:qsTr("LUT 文件")
-                    VSelect {
-                        objectName:"colour-lut-select"
-                        implicitWidth:170
-                        value:panel.state.lutName?panel.state.lutName:qsTr("未使用")
-                        options:[{id:"",label:qsTr("不使用 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
-                        onPicked:id=>panel.api.setColourLut(id)
+                    label:qsTr("全局 LUT")
+                    RowLayout {
+                        spacing:8
+                        VButton {
+                            objectName:"colour-lut-import"
+                            text:qsTr("导入 .cube…");ghost:true
+                            onClicked:panel.api.importLutDialog()
+                        }
+                        VSelect {
+                            objectName:"colour-lut-select"
+                            implicitWidth:150
+                            value:panel.state.lutName?panel.state.lutName:qsTr("未使用")
+                            options:[{id:"",label:qsTr("不使用 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
+                            onPicked:id=>panel.api.setColourLut(id)
+                        }
                     }
                 }
-                RowLayout {
-                    Layout.fillWidth:true
-                    VButton {
-                        objectName:"colour-lut-import"
-                        text:qsTr("导入 .cube…");ghost:true
-                        onClicked:panel.api.importLutDialog()
+                VRow {
+                    label:qsTr("白天 LUT")
+                    RowLayout {
+                        spacing:8
+                        VButton {
+                            objectName:"colour-lut-import-day"
+                            text:qsTr("导入 .cube…");ghost:true
+                            onClicked:panel.api.importLutDialogSlot(1)
+                        }
+                        VSelect {
+                            objectName:"colour-lut-day-select"
+                            implicitWidth:150
+                            value:panel.state.lutDayName?panel.state.lutDayName:qsTr("使用全局 LUT")
+                            options:[{id:"",label:qsTr("使用全局 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
+                            onPicked:id=>panel.api.setColourLutSlot(1,id)
+                        }
                     }
-                    Item {Layout.fillWidth:true}
+                }
+                VRow {
+                    label:qsTr("夜晚 LUT")
+                    RowLayout {
+                        spacing:8
+                        VButton {
+                            objectName:"colour-lut-import-night"
+                            text:qsTr("导入 .cube…");ghost:true
+                            onClicked:panel.api.importLutDialogSlot(2)
+                        }
+                        VSelect {
+                            objectName:"colour-lut-night-select"
+                            implicitWidth:150
+                            value:panel.state.lutNightName?panel.state.lutNightName:qsTr("使用全局 LUT")
+                            options:[{id:"",label:qsTr("使用全局 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
+                            onPicked:id=>panel.api.setColourLutSlot(2,id)
+                        }
+                    }
                 }
                 ParameterRows {Layout.fillWidth:true;keys:["lutStrength"]}
                 VSeg {
