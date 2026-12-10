@@ -20,7 +20,6 @@ namespace veyra::pipeline {
 struct DayNightStats {
     float topLogLuma=-8.0f;     // log2 of the mean linear luma of the top band
     float topP90Luma=0.0f;      // 90th percentile luma of the top band
-    float frameMeanLuma=0.0f;   // mean luma of the whole frame
     float frameDelta=0.0f;      // mean |luma - previous thumbnail luma|
     bool black=false;           // nothing but black pixels: loading screen, pause, fade
 };
@@ -28,7 +27,6 @@ struct DayNightStats {
 // Turns a small thumbnail of the SOURCE frame into DayNightStats.
 //  * analyzeLuma8(): the 64x36 8-bit luma sample the graph already takes before any grade (code values,
 //    limited range assumed: 16 = black, 235 = white, gamma ~2.2 to get back to linear light).
-//  * analyze(): an RGBA float thumbnail already in linear light (1.0 = SDR reference white).
 class DayNightAnalyzer {
 public:
     static constexpr float kTopBand=0.30f;
@@ -49,25 +47,11 @@ public:
         stats.black=brightest<=24;
         return stats;
     }
-    DayNightStats analyze(const float* rgba,unsigned w,unsigned h){
-        if(!rgba||w<4||h<4)return {};
-        const std::size_t n=std::size_t(w)*h;
-        luma_.resize(n);
-        for(std::size_t i=0;i<n;++i){
-            const float l=0.2126f*rgba[i*4]+0.7152f*rgba[i*4+1]+0.0722f*rgba[i*4+2];
-            luma_[i]=std::isfinite(l)?std::max(l,0.0f):0.0f;
-        }
-        auto stats=finish(w,h);
-        stats.black=*std::max_element(luma_.begin(),luma_.end())<0.0005f;
-        return stats;
-    }
     void reset(){prev_.clear();}
 private:
     DayNightStats finish(unsigned w,unsigned h){
         DayNightStats s;
         const std::size_t n=luma_.size();
-        double sum=0;for(float v:luma_)sum+=v;
-        s.frameMeanLuma=float(sum/double(n));
         const unsigned rows=std::max(1u,unsigned(std::ceil(float(h)*kTopBand)));
         top_.assign(luma_.begin(),luma_.begin()+std::ptrdiff_t(std::size_t(rows)*w));
         double topSum=0;for(float v:top_)topSum+=v;
@@ -109,7 +93,6 @@ public:
         const float measured=measure(s,dt,p);
         return dayness_=p.mode==1?1.0f:p.mode==2?0.0f:measured;
     }
-    float dayness()const{return dayness_;}
     // Smoothed detector feature, what "Calibrate = day/night" stores. NaN-free (0 before the first verdict).
     float currentFeature()const{return seeded_?median_:0.0f;}
     bool hasVerdict()const{return seeded_;}
@@ -123,9 +106,12 @@ private:
         if(freeze_>0.0){freeze_-=dt;acc_=0;n_=0;accT_=0;return auto_;}
 
         acc_+=feature(s);++n_;accT_+=dt;
+        // The median window (one sample per second) follows the smoothing setting: 8 s or more keeps the full
+        // 20-sample window, a lower setting shortens it down to 5 samples, so the verdict reacts faster.
+        const std::size_t window=std::size_t(std::clamp(std::lround(2.5*double(std::clamp(p.smoothingSec,1.0f,60.0f))),5L,20L));
         if(accT_>=1.0){
             hist_.push_back(float(acc_/double(n_)));
-            if(hist_.size()>20)hist_.pop_front();
+            while(hist_.size()>window)hist_.pop_front();
             acc_=0;n_=0;accT_=0;
         }
         if(hist_.size()<3)return auto_;      // not enough evidence yet

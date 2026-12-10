@@ -348,8 +348,6 @@ QVariantMap QmlPlayerBridge::colourStateAt(int index) const {
     out["lutName"]=QString::fromStdWString(c.lutNameString());out["lutInputSpace"]=c.lutInputSpace;
     out["lutDayName"]=QString::fromStdWString(c.lutSlotString(1));out["lutNightName"]=QString::fromStdWString(c.lutSlotString(2));
     out["dayNightMode"]=c.dayNightMode;
-    out["dayCalibrated"]=c.dayCalibration>engine::ColorSettings::kDayNightUncalibrated+1.0f;
-    out["nightCalibrated"]=c.nightCalibration>engine::ColorSettings::kDayNightUncalibrated+1.0f;
     return out;
 }
 bool QmlPlayerBridge::setColourCurve(int channel,const QVariantList& points){

@@ -320,6 +320,7 @@ void EnhanceGraph::refreshColorTables(){
         effective.clearAllLuts();effective.lutStrength=100;effective.lutInputSpace=engine::ColorSettings::kLutInputCineon;
     }
     effective.foldDayNightExposure(effectiveDayness(desc_.color));   // day/night EV becomes one plain exposure
+    bakedDayness_=effectiveDayness(desc_.color);                      // remember which factor these tables were baked for
     colorTables_=ColorGradeTables::bake(effective);
     // Preserve the original fused-ingress table lookup, including its FP16
     // rounding. The exact exposure shortcut belongs to independent instances;

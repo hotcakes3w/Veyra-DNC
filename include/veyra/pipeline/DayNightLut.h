@@ -77,7 +77,6 @@ public:
         day_=cubeOf(dayC);night_=cubeOf(nightC);neutral_=cubeOf(neutral);size_=n;
         return true;
     }
-    bool valid()const{return size_>=2;}
     bool blended()const{return blended_;}   // false: one fixed cube, nothing to fade
     unsigned size()const{return size_;}
     // out = night*(1-d) + day*d  (d clamped to 0..1). A negative `dayness` (detection off) gives the neutral

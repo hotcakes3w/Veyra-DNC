@@ -499,7 +499,7 @@ ColumnLayout {
                         }
                         VSelect {
                             objectName:"colour-lut-select"
-                            implicitWidth:150
+                            implicitWidth:190
                             value:panel.state.lutName?panel.state.lutName:qsTr("未使用")
                             options:[{id:"",label:qsTr("不使用 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
                             onPicked:id=>panel.api.setColourLut(id)
@@ -517,7 +517,7 @@ ColumnLayout {
                         }
                         VSelect {
                             objectName:"colour-lut-day-select"
-                            implicitWidth:150
+                            implicitWidth:190
                             value:panel.state.lutDayName?panel.state.lutDayName:qsTr("使用全局 LUT")
                             options:[{id:"",label:qsTr("使用全局 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
                             onPicked:id=>panel.api.setColourLutSlot(1,id)
@@ -535,7 +535,7 @@ ColumnLayout {
                         }
                         VSelect {
                             objectName:"colour-lut-night-select"
-                            implicitWidth:150
+                            implicitWidth:190
                             value:panel.state.lutNightName?panel.state.lutNightName:qsTr("使用全局 LUT")
                             options:[{id:"",label:qsTr("使用全局 LUT")}].concat(panel.api.lutLibrary.map(n=>({id:n,label:n})))
                             onPicked:id=>panel.api.setColourLutSlot(2,id)
