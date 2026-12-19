@@ -3,11 +3,16 @@
 
 Run from the repository root:   py make_full_workflow.py
 The original workflow is left untouched, so merging a new upstream version never conflicts with it; run this again after an update
-to regenerate the copy. The copy differs from the original in exactly these ways:
+to regenerate the copy. The copy reproduces the build options of the official release (PS5 Remote Play, PC streaming, Xbox streaming,
+"Performance Optimized" VFG / RIFE) and differs from the original in exactly these ways:
   * name, trigger (manual run, a push of this file on a daynight-* branch, or a `dnc-v*` tag) and concurrency group
-  * a step that downloads Microsoft.ML.OnnxRuntime.DirectML 1.24.4 and Microsoft.AI.DirectML 1.15.4 from nuget.org, checks their
-    NuGet signatures, and unpacks them (headers only are used) into C:\\ort-dml
-  * -DVEYRA_ORT_DML_ROOT=C:/ort-dml on the configure line, which turns on "Performance Optimized" VFG and RIFE
+  * early steps that stage, at the commits pinned in scripts/remoteplay/dependency-lock.json and scripts/moonlight/dependency-lock.json:
+    - the signature-verified NuGet headers of ONNX Runtime DirectML 1.24.4 and DirectML 1.15.4
+    - the patched Chiaki tree (13 patches + provenance check) and a clean Chiaki checkout
+    - the moonlight-common-c checkout (with its submodules)
+  * a cached vcpkg step for the static libraries those need (Opus, OpenSSL, json-c, libevent, miniupnpc, SDL3, libdatachannel, WebView2)
+    and the protoc / pkgconf tools
+  * the matching configure options
 """
 import os, re, sys
 SRC = '.github/workflows/windows-build.yml'; DST = '.github/workflows/windows-build-dnc.yml'
@@ -23,32 +28,107 @@ def sub(pattern, repl, text, count=1, flags=0):
     return new
 
 t = sub(r'(?m)^name: Windows build \(reproducible\)\s*$', 'name: Windows build (Veyra-DNC full)', t)
-t = sub(r'\non:\n.*?\n(?=permissions:)', '\non:\n  workflow_dispatch:\n  push:\n    # Pushing this file on a daynight-* branch starts a build; a dnc-v* tag always does.\n    branches: [\'daynight-*\']\n    tags: [\'dnc-v*\']\n    paths:\n      - \'.github/workflows/windows-build-dnc.yml\'\n\n', t, flags=re.S)
+t = sub(r'\non:\n.*?\n(?=permissions:)',
+        "\non:\n  workflow_dispatch:\n  push:\n    # Pushing this file on a daynight-* branch starts a build; a dnc-v* tag always does.\n    branches: ['daynight-*']\n    tags: ['dnc-v*']\n    paths:\n      - '.github/workflows/windows-build-dnc.yml'\n\n", t, flags=re.S)
 t = sub(r'group: windows-build-\$\{\{ github\.ref \}\}', 'group: windows-build-dnc-${{ github.ref }}', t)
-STEP = '''- name: Stage ONNX Runtime DirectML and DirectML headers (NuGet, signature-verified)
+
+EARLY = r"""- name: Stage ONNX Runtime DirectML and DirectML headers (NuGet, signature-verified)
         run: |
-          New-Item -ItemType Directory -Force C:\\nuget, C:\\ort-dml\\ort, C:\\ort-dml\\dml | Out-Null
+          New-Item -ItemType Directory -Force C:\nuget, C:\ort-dml\ort, C:\ort-dml\dml | Out-Null
           $pkgs = @(
             @{ Id = 'Microsoft.ML.OnnxRuntime.DirectML'; Version = '1.24.4'; Dest = 'ort' },
             @{ Id = 'Microsoft.AI.DirectML';             Version = '1.15.4'; Dest = 'dml' }
           )
           foreach ($p in $pkgs) {
             $lower = $p.Id.ToLowerInvariant()
-            $file = "C:\\nuget\\$($p.Id).$($p.Version).nupkg"
+            $file = "C:\nuget\$($p.Id).$($p.Version).nupkg"
             Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$lower/$($p.Version)/$lower.$($p.Version).nupkg" -OutFile $file
             dotnet nuget verify $file --all
-            "{0}  {1}" -f (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $file -Leaf) | Tee-Object -Append C:\\nuget\\SHA256SUMS.txt
-            tar -xf $file -C (Join-Path C:\\ort-dml $p.Dest)
+            "{0}  {1}" -f (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $file -Leaf) | Tee-Object -Append C:\nuget\SHA256SUMS.txt
+            tar -xf $file -C (Join-Path C:\ort-dml $p.Dest)
           }
-          foreach ($h in 'C:\\ort-dml\\ort\\build\\native\\include\\dml_provider_factory.h', 'C:\\ort-dml\\dml\\include\\DirectML.h') {
+          foreach ($h in 'C:\ort-dml\ort\build\native\include\dml_provider_factory.h', 'C:\ort-dml\dml\include\DirectML.h') {
             if (-not (Test-Path -LiteralPath $h)) { throw "missing $h" }
           }
 
-      - name: Install Qt ${{ env.QT_VERSION }}'''
-t = sub(r'- name: Install Qt \$\{\{ env\.QT_VERSION \}\}', lambda m: STEP, t)
-t = sub(r'(\n([ \t]*)-DVEYRA_BUILD_QML_UI=ON `)', lambda m: m.group(1) + '\n' + m.group(2) + '-DVEYRA_ORT_DML_ROOT=C:/ort-dml `', t)
+      - name: Stage pinned Chiaki (13 patches, provenance check) and moonlight-common-c
+        run: |
+          # Byte-exact checkouts: the provenance checks compare against the pinned trees.
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          $lock = Get-Content scripts/remoteplay/dependency-lock.json -Raw | ConvertFrom-Json
+          if (-not $lock.chiaki_repository -or -not $lock.chiaki_commit) { throw 'unexpected layout of scripts/remoteplay/dependency-lock.json' }
+          $chiaki = 'C:\chiaki-src'; $stage = 'C:\chiaki-stage'
+          git clone -q --no-checkout $lock.chiaki_repository $chiaki
+          git -C $chiaki -c advice.detachedHead=false checkout -q $lock.chiaki_commit
+          if ((git -C $chiaki rev-parse HEAD).Trim() -ne $lock.chiaki_commit) { throw 'Chiaki checkout is not at the pinned commit' }
+          if (git -C $chiaki status --porcelain --untracked-files=no) { throw 'Chiaki checkout is not clean' }
+          git -C $chiaki worktree add --detach $stage $lock.chiaki_commit
+          git -C $stage submodule update --init --recursive
+          Get-ChildItem scripts/remoteplay/patches -Filter *.patch | Sort-Object Name | ForEach-Object {
+            Write-Host "applying $($_.Name)"
+            git -C $stage apply --whitespace=nowarn $_.FullName
+          }
+          python scripts/remoteplay/verify-chiaki-stage.py --stage $stage --clean $chiaki
+          $ml = Get-Content scripts/moonlight/dependency-lock.json -Raw | ConvertFrom-Json
+          if (-not $ml.moonlight_common_c.repository -or -not $ml.moonlight_common_c.commit) { throw 'unexpected layout of scripts/moonlight/dependency-lock.json' }
+          $mlDir = 'C:\moonlight-common-c'
+          git clone -q --no-checkout $ml.moonlight_common_c.repository $mlDir
+          git -C $mlDir -c advice.detachedHead=false checkout -q $ml.moonlight_common_c.commit
+          git -C $mlDir submodule update --init --recursive
+          if ((git -C $mlDir rev-parse HEAD).Trim() -ne $ml.moonlight_common_c.commit) { throw 'moonlight-common-c is not at the pinned commit' }
+          if (-not (Test-Path -LiteralPath resources/xbox-player/veyra-xbox-player.js)) { throw 'resources/xbox-player/veyra-xbox-player.js is missing' }
+
+      - name: Install Qt ${{ env.QT_VERSION }}"""
+t = sub(r'- name: Install Qt \$\{\{ env\.QT_VERSION \}\}', lambda m: EARLY, t)
+
+LATE = r"""- name: Restore streaming dependencies cache (vcpkg)
+        id: vcpkg-stream-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: C:\vcache-stream
+          key: vcpkg-stream-${{ env.VCPKG_COMMIT }}-v1
+
+      - name: Build streaming dependencies (vcpkg, static) and the protoc / pkgconf tools
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,C:\vcache-stream,readwrite
+          VCPKG_DISABLE_METRICS: '1'
+        run: |
+          New-Item -ItemType Directory -Force C:\vcache-stream | Out-Null
+          # Static libraries (the product links the static CRT); protobuf and pkgconf are host tools.
+          C:\v\vcpkg.exe install --classic --clean-after-build `
+            'opus:x64-windows-static' 'openssl:x64-windows-static' 'json-c:x64-windows-static' `
+            'libevent:x64-windows-static' 'miniupnpc:x64-windows-static' 'sdl3:x64-windows-static' `
+            'libdatachannel:x64-windows-static' 'nlohmann-json:x64-windows-static' 'webview2:x64-windows-static' `
+            'protobuf:x64-windows' 'pkgconf:x64-windows'
+          $list = C:\v\vcpkg.exe list --classic
+          $list | Write-Host
+          if (-not ($list -match '(?m)^sdl3:x64-windows-static\s+3\.4\.14')) {
+            throw ('SDL3 3.4.14 is required by scripts/remoteplay/dependency-lock.json; vcpkg provides: ' + (($list | Select-String '^sdl3:') -join ', '))
+          }
+          "C:\v\installed\x64-windows\tools\protobuf" >> $env:GITHUB_PATH
+          "PKG_CONFIG_PATH=C:\v\installed\x64-windows-static\lib\pkgconfig;C:\v\installed\x64-windows-static\share\pkgconfig" >> $env:GITHUB_ENV
+          python -m pip install --disable-pip-version-check protobuf
+
+      - name: Save streaming dependencies cache (vcpkg)
+        if: steps.vcpkg-stream-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: C:\vcache-stream
+          key: vcpkg-stream-${{ env.VCPKG_COMMIT }}-v1
+
+      - name: Stage CUDA driver headers (native VFG and VFX SR)"""
+t = sub(r'- name: Stage CUDA driver headers \(native VFG and VFX SR\)', lambda m: LATE, t)
+
+OPTS = ['-DVEYRA_ORT_DML_ROOT=C:/ort-dml', '-DVEYRA_ENABLE_REMOTEPLAY=ON', '-DVEYRA_ENABLE_MOONLIGHT=ON', '-DVEYRA_ENABLE_XBOX=ON',
+        '-DVEYRA_RP_CHIAKI_SOURCE_DIR=C:/chiaki-stage', '-DVEYRA_RP_CHIAKI_VERIFY_DIR=C:/chiaki-src',
+        '-DVEYRA_MOONLIGHT_SOURCE_DIR=C:/moonlight-common-c',
+        '-DPROTOC=C:/v/installed/x64-windows/tools/protobuf/protoc.exe',
+        '-DPKG_CONFIG_EXECUTABLE=C:/v/installed/x64-windows/tools/pkgconf/pkgconf.exe']
+t = sub(r'(\n([ \t]*)-DVEYRA_BUILD_QML_UI=ON `)', lambda m: m.group(1) + ''.join('\n' + m.group(2) + o + ' `' for o in OPTS), t)
+t = sub(r'"-DCMAKE_PREFIX_PATH=\$env:QT_ROOT_DIR"', lambda m: '"-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR;C:/v/installed/x64-windows-static"', t)
 if errors:
     print('NOT WRITTEN - the original workflow does not look as expected:'); [print(' -', e) for e in errors]; sys.exit(1)
-header = '# GENERATED by make_full_workflow.py from windows-build.yml - do not edit by hand; run the script again after an upstream update.\n'
+header = '# GENERATED by scripts/dnc/make_full_workflow.py from windows-build.yml - do not edit by hand; run the script again after an upstream update.\n'
 open(DST, 'wb').write((header + t).replace('\n', eol).encode('utf-8', errors='surrogateescape'))
 print('Wrote', DST)
