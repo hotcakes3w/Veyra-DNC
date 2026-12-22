@@ -80,6 +80,8 @@ jobs:
           $chiaki = 'C:\chiaki-src'; $stage = 'C:\chiaki-stage'
           git clone -q --no-checkout $lock.chiaki_repository $chiaki
           git -C $chiaki -c advice.detachedHead=false checkout -q $lock.chiaki_commit
+          # verify-chiaki-stage.py checks the submodules of BOTH trees (clean and stage): each must be present at its pinned commit.
+          git -C $chiaki submodule update --init --recursive
           if ((git -C $chiaki rev-parse HEAD).Trim() -ne $lock.chiaki_commit) { throw 'Chiaki checkout is not at the pinned commit' }
           if (git -C $chiaki status --porcelain --untracked-files=no) { throw 'Chiaki checkout is not clean' }
           git -C $chiaki worktree add --detach $stage $lock.chiaki_commit
