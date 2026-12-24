@@ -13,6 +13,7 @@ to regenerate the copy. The copy reproduces the build options of the official re
   * a cached vcpkg step for the static libraries those need (Opus, OpenSSL, json-c, libevent, miniupnpc, SDL3, libdatachannel, WebView2)
     and the protoc / pkgconf tools
   * the matching configure options
+  * `-- -k 0` on the build command, so that every compile error shows up in one run
 """
 import os, re, sys
 SRC = '.github/workflows/windows-build.yml'; DST = '.github/workflows/windows-build-dnc.yml'
@@ -89,7 +90,7 @@ LATE = r"""- name: Restore streaming dependencies cache (vcpkg)
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: C:\vcache-stream
-          key: vcpkg-stream-${{ env.VCPKG_COMMIT }}-v1
+          key: vcpkg-stream-${{ env.VCPKG_COMMIT }}-v2
 
       - name: Build streaming dependencies (vcpkg, static) and the protoc / pkgconf tools
         env:
@@ -97,11 +98,17 @@ LATE = r"""- name: Restore streaming dependencies cache (vcpkg)
           VCPKG_DISABLE_METRICS: '1'
         run: |
           New-Item -ItemType Directory -Force C:\vcache-stream | Out-Null
+          # The Xbox code needs libdatachannel WITH media support (rtc::RtcpReceivingSession; the official build ships libsrtp).
+          $dc = Get-Content C:\v\ports\libdatachannel\vcpkg.json -Raw | ConvertFrom-Json
+          $features = @($dc.features.PSObject.Properties.Name)
+          Write-Host "libdatachannel port features: $($features -join ', ')"
+          $media = $features | Where-Object { $_ -match 'srtp|media' } | Select-Object -First 1
+          if (-not $media) { throw ('libdatachannel port offers no media (SRTP) feature: ' + ($features -join ', ')) }
           # Static libraries (the product links the static CRT); protobuf and pkgconf are host tools.
           C:\v\vcpkg.exe install --classic --clean-after-build `
             'opus:x64-windows-static' 'openssl:x64-windows-static' 'json-c:x64-windows-static' `
             'libevent:x64-windows-static' 'miniupnpc:x64-windows-static' 'sdl3:x64-windows-static' `
-            'libdatachannel:x64-windows-static' 'nlohmann-json:x64-windows-static' 'webview2:x64-windows-static' `
+            "libdatachannel[$media]:x64-windows-static" 'nlohmann-json:x64-windows-static' 'webview2:x64-windows-static' `
             'protobuf:x64-windows' 'pkgconf:x64-windows'
           $list = C:\v\vcpkg.exe list --classic
           $list | Write-Host
@@ -117,7 +124,7 @@ LATE = r"""- name: Restore streaming dependencies cache (vcpkg)
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: C:\vcache-stream
-          key: vcpkg-stream-${{ env.VCPKG_COMMIT }}-v1
+          key: vcpkg-stream-${{ env.VCPKG_COMMIT }}-v2
 
       - name: Stage CUDA driver headers (native VFG and VFX SR)"""
 t = sub(r'- name: Stage CUDA driver headers \(native VFG and VFX SR\)', lambda m: LATE, t)
@@ -128,6 +135,7 @@ OPTS = ['-DVEYRA_ORT_DML_ROOT=C:/ort-dml', '-DVEYRA_ENABLE_REMOTEPLAY=ON', '-DVE
         '-DPROTOC=C:/v/installed/x64-windows/tools/protobuf/protoc.exe',
         '-DPKG_CONFIG_EXECUTABLE=C:/v/installed/x64-windows/tools/pkgconf/pkgconf.exe']
 t = sub(r'(\n([ \t]*)-DVEYRA_BUILD_QML_UI=ON `)', lambda m: m.group(1) + ''.join('\n' + m.group(2) + o + ' `' for o in OPTS), t)
+t = sub(r'(cmake --build C:\\b --parallel --target veyra_qml_ui veyra_virtualcam_components)', lambda m: m.group(1) + ' -- -k 0', t)
 t = sub(r'"-DCMAKE_PREFIX_PATH=\$env:QT_ROOT_DIR"', lambda m: '"-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR;C:/v/installed/x64-windows-static"', t)
 if errors:
     print('NOT WRITTEN - the original workflow does not look as expected:'); [print(' -', e) for e in errors]; sys.exit(1)
