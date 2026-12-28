@@ -103,56 +103,69 @@ the Global LUT is applied.
 A dark interior by day, a tunnel or a storm can look like night to a brightness-based detector. The smoothing and the freeze on black frames and cuts
 reduce this; the **Day** and **Night** modes are the manual override.
 
-## Getting Veyra-DNC
+## Download and install
 
-> **No ready-made program is published for now.** A community build made with the public CI workflow cannot yet reproduce everything the official
-> release contains (it lacks the PS5 Remote Play, PC streaming and Xbox streaming components), and replacing the official files with it would remove those features.
-> Until that is solved, Veyra-DNC is distributed as **source code and a patch**.
+Veyra-DNC is a **drop-in replacement for the program files of an official Veyra 2.2.5 package**. The proprietary runtimes (DLSS, models, drivers' helpers…) stay
+those of the official package, which you download yourself from the original project.
 
-You have two ways to get the code:
-
-* **The branch `daynight-225` of this repository**: it is Veyra 2.2.5 plus the Day/Night commits, ready to build.
-* **The patch `veyra-daynight-v2.2.5.patch`** (attached to the [release](../../releases)): apply it to the original source at the `v2.2.5` tag.
+1. Download the official **Veyra 2.2.5** portable package for your GPU from the
+   [original releases page](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5) (only from there) and check its SHA-256 against the
+   `SHA256SUMS.txt` published next to it. Extract it into a **new folder**: you will modify this copy, never your only installation.
+2. Download from this repository's [Releases](../../releases) the **Veyra-DNC archive** and **`Install-VeyraDNC.ps1`**. Check the archive's SHA-256 (see below) and extract it.
+3. Close Veyra, open PowerShell and run a **dry run** first, then the real installation:
 
 ```powershell
-git clone https://github.com/Likely7/Veyra-NRVideo
-cd Veyra-NRVideo
-git checkout v2.2.5
-git apply --3way --whitespace=nowarn ..\veyra-daynight-v2.2.5.patch
+Unblock-File .\Install-VeyraDNC.ps1
+powershell -ExecutionPolicy Bypass -File .\Install-VeyraDNC.ps1 -VeyraFolder "D:\Veyra-2.2.5-NVIDIA-win64-portable" -PackageFolder "D:\Veyra-DNC-package" -WhatIf
+powershell -ExecutionPolicy Bypass -File .\Install-VeyraDNC.ps1 -VeyraFolder "D:\Veyra-2.2.5-NVIDIA-win64-portable" -PackageFolder "D:\Veyra-DNC-package"
 ```
 
-`git apply --3way` also works on a nearby version: conflicts, if any, are marked in the files for you to resolve. Check the file's SHA-256 against the
-`SHA256SUMS.txt` attached to the release before applying it.
+   `-VeyraFolder` is the folder that contains `Veyra.exe` and `app`; `-PackageFolder` is the extracted Veyra-DNC archive. The script refuses to run on a package that is not
+   version 2.2.5, copies everything it replaces to `backup-before-veyra-dnc`, then installs `veyra_qml_ui.exe`, `qml\Veyra`, `shaders` and `dovi.dll`.
+4. Start **`Veyra.exe`** from the package folder (not `veyra_qml_ui.exe` directly, so Windows shows the right taskbar icon).
 
-### Building and installing
+**To go back**, close Veyra and run the same command with `-Restore` instead of `-PackageFolder`:
+`powershell -ExecutionPolicy Bypass -File .\Install-VeyraDNC.ps1 -VeyraFolder "D:\Veyra-2.2.5-NVIDIA-win64-portable" -Restore`.
 
-1. Build Veyra with **all product options** exactly as the original project documents (`docs/DEVELOPMENT.md` and its build scripts). The release build needs
-   `VEYRA_BUILD_QML_UI`, `VEYRA_ENABLE_REMOTEPLAY`, `VEYRA_ENABLE_MOONLIGHT` and `VEYRA_ENABLE_XBOX` turned on, which is why the public CI workflow alone is not enough.
-2. Download the official **Veyra 2.2.5** portable package for your GPU from the
-   [original releases page](https://github.com/Likely7/Veyra-NRVideo/releases/tag/v2.2.5) (only from there) and check its SHA-256 against the `SHA256SUMS.txt`
-   published next to it. Extract it into a **new folder** (it provides the proprietary runtimes that no source build contains).
-3. In that folder's `app` directory, back up `veyra_qml_ui.exe`, `qml\Veyra` and `shaders`, then replace them with your build's.
-4. Start **`Veyra.exe`** from the package root (not `veyra_qml_ui.exe` directly, so Windows shows the right taskbar icon).
+> **Do not use the built-in updater on a Veyra-DNC copy**: it installs the official files and would remove Veyra-DNC. Update by installing the next Veyra-DNC release.
 
-To go back, restore the three backed-up items.
+### What this build contains
 
-> **Do not use the built-in updater on a modified copy**: it installs the official files and would remove Veyra-DNC. Update by building the next version.
+Veyra-DNC is compiled with the same product options as the official release: the QML interface, **PS5 Remote Play** (Chiaki, with the original project's 13 patches and its provenance
+check), **PC streaming** (moonlight-common-c), **Xbox streaming**, and the **"Performance Optimized" VFG and RIFE** support, plus the Day/Night feature. Side by side with
+the official 2.2.5 it offers the same sources, tabs and dialogs. It needs no extra `libcrypto` file.
+
+### Verify your download
+
+The archive is built by this repository's GitHub Actions workflow, which scans it with Microsoft Defender and publishes a signed build-provenance attestation.
+
+```powershell
+(Get-FileHash .\Veyra-DNC-2.2.5-dnc.2-win64.zip -Algorithm SHA256).Hash.ToLower()    # compare with SHA256SUMS.txt
+gh attestation verify .\Veyra-DNC-2.2.5-dnc.2-win64.zip -R hotcakes3w/Veyra-DNC       # needs the GitHub CLI
+```
+
+The programs are **not code-signed**, so Windows SmartScreen or your browser may warn about them; comparing the SHA-256 and the attestation is how you check that the file is the one built from the source code in this repository.
+
+## Source code, patch and building
+
+Everything is open source; the complete corresponding source of each release is this repository at the release's tag.
+
+* **Branch `daynight-225`**: Veyra 2.2.5 plus the Day/Night commits.
+* **Patch `veyra-daynight-v2.2.5.patch`** (attached to the first release): apply it to the original source at the `v2.2.5` tag with `git apply --3way`.
+* **Building**: follow the original project's `docs/DEVELOPMENT.md`. `.github/workflows/windows-build-dnc.yml` (generated by `scripts/dnc/make_full_workflow.py` from the original workflow) reproduces
+  the official product options on a clean GitHub runner, with every dependency pinned: Chiaki and moonlight-common-c at the commits of their `dependency-lock.json` files, libraries from vcpkg at the project's baseline.
+  `BUILD-INFO.json` inside each archive lists the exact versions used.
 
 ## Known limitations
 
-* Veyra-DNC is **not code-signed** and ships no binaries for now (see above).
-* Detection is brightness-based (see above) and was developed and tested with a PlayStation 5 SDR signal through a 1080p60 capture card on an NVIDIA GPU;
-  it works in List mode, Node mode and offline export. HDR sources and other setups may need calibration and have not been tested.
-* The Day/Night settings carried in a preset make that preset unreadable by a version of Veyra that does not include this feature.
-
-## Using the CI workflow
-
-`.github/workflows/windows-build-dnc.yml` is a copy of the original build workflow (generated by `scripts/dnc/make_full_workflow.py`) that additionally stages
-ONNX Runtime DirectML and DirectML headers, so "Performance Optimized" VFG and RIFE are compiled in. It does not yet build Remote Play, PC streaming or Xbox
-streaming, so **do not distribute what it produces as a replacement for the official program.** It runs by hand only.
+* Veyra-DNC is **not code-signed** and not supported by the original author.
+* Tested on the **NVIDIA** official package, with a PlayStation 5 SDR signal through a 1080p60 capture card, in List mode, Node mode and offline export. The AMD package, HDR sources and other setups have not been tested.
+* Detection is brightness-based (see above): a dark interior by day or a tunnel can look like night. Use the **Day** / **Night** modes as a manual override.
+* Presets that contain Day/Night settings cannot be read by a Veyra build without this feature.
 
 ## Licence
 
-Veyra is licensed under **GPL-3.0**; Veyra-DNC is distributed under the same licence (see [`LICENSE`](LICENSE)). Third-party components keep their own licences,
-listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The original project's documentation, names, artwork and support links belong to its author:
-see [`README.upstream.md`](README.upstream.md) and <https://github.com/Likely7/Veyra-NRVideo>.
+Veyra is licensed under **GPL-3.0**; Veyra-DNC is distributed under the same licence (see [`LICENSE`](LICENSE)). The binary distribution also contains components under their own licences,
+whose texts are in the `licenses` folder of each archive and in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md): in particular **Chiaki (AGPL-3.0 with an OpenSSL exception)** for PS5 Remote Play and
+**moonlight-common-c (GPL-3.0)** for PC streaming; their sources, pinned versions and patches are in this repository (`scripts/remoteplay`, `scripts/moonlight`). Qt is used under the LGPL-3.0 as dynamic libraries supplied by the official package.
+The original project's documentation, names, artwork and support links belong to its author: see [`README.upstream.md`](README.upstream.md) and <https://github.com/Likely7/Veyra-NRVideo>.
