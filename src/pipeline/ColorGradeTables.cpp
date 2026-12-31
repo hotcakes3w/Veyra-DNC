@@ -159,7 +159,7 @@ ColorGradeTables ColorGradeTables::bake(const engine::ColorSettings& s){
     out.exposure=s.exposure;
     out.saturation=s.saturation;
     out.vibrance=s.vibrance;
-    out.lutStrength=s.hasLut()?std::clamp(s.lutStrength/100.0f,0.0f,1.0f):0.0f;
+    out.lutStrength=s.hasAnyLut()?std::clamp(s.lutStrength/100.0f,0.0f,1.0f):0.0f;
     out.lutInputSpace=s.lutInputSpace;
     out.blackWhite=s.blackWhite;
     if(!s.enabled||s.neutral()){

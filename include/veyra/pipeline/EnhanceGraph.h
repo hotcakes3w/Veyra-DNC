@@ -1,4 +1,6 @@
 #pragma once
+#include "veyra/pipeline/DayNightLut.h"
+#include "veyra/pipeline/DayNightEstimator.h"
 #include "veyra/engine/EffectChain.h"
 #include <atomic>
 #include <optional>
@@ -724,6 +726,7 @@ public:
         bool historyReset=false,fgRecovery=false,fgBudgetSeed=false,fgReduced=false,fgFast=false,fgMixedFallback=false,fgFastForBudget=false;
         ResetReason detectedReset=ResetReason::None;
         int measuredContentRate=0;
+        float dayness=1.0f,dayFeature=0.0f;bool dayVerdict=false;   // day/night detector (0 night .. 1 day)
         double ptsMs = 0.0;
         uint32_t videoSlot = 0;            // videoFrame[videoSlot] holds this real frame
         uint64_t videoFenceValue = 0;      // ring fence covering the video work
@@ -1292,6 +1295,15 @@ private:
     unsigned colorLutPending_=0;
     std::array<ComPtr<ID3D12Resource>,2> colorLutStaging_{};
     unsigned colorLutStagingSlot_=0;
+    RelaxedFloat dayness_;
+    float bakedDayness_=-1.0f,colorLutMixedDayness_=-1.0f;
+    DayNightLutSet colorDayNightLut_;
+    DayNightAnalyzer dayNightAnalyzer_;
+    DayNightEstimator dayNightEstimator_;
+    RelaxedFloat dayFeature_;
+    double dayNightLastPts_=-1.0;
+    bool dayNightInit_=false;
+    std::chrono::steady_clock::time_point colorLutMixNext_{};
     bool createColorResources();
     bool createAdditionalColorResources();
     bool createNodeColorResources();
@@ -1412,6 +1424,10 @@ private:
     }
     void refreshColorTables();
     bool uploadColorTables(ID3D12GraphicsCommandList* list,uint32_t slot);
+    void applyDayness();
+    void observeDayNight(const std::vector<uint8_t>& sample,double ptsMs);
+    float effectiveDayness(const engine::ColorSettings& c) const;
+    bool loadColorLutSet(const engine::ColorLutStore& store,engine::ColorLutData& lutOut);
     DescriptorStager stager_;
     Microsoft::WRL::ComPtr<ID3D12Resource> sourceReferences_[2],baseReferences_[2];
     StateTracker tracker_;

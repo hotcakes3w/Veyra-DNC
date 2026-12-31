@@ -18,6 +18,7 @@ ComPtr<ID3D12Resource> makeLut(ID3D12Device* device,unsigned size){
 }
 bool ColorGradeInstance::initialize(ID3D12Device* device,uint32_t commandSlots){
     if(!commandSlots)return false;
+    device_=device;
     uploads_.resize(commandSlots);
     for(size_t t=0;t<textures_.size();++t){
         textures_[t]=makeTexture(device,widths[t],1,DXGI_FORMAT_R32G32B32A32_FLOAT,false);
@@ -34,9 +35,11 @@ bool ColorGradeInstance::createPass(ID3D12Device* device){
 void ColorGradeInstance::refresh(const engine::ColorSettings& settings){
     settings_=settings;
     auto effective=settings;
+    effective.foldDayNightExposure(effectiveDayness());   // day/night EV becomes one plain exposure
+    bakedDayness_=effectiveDayness();
     // An unresolved/rejected LUT must stay disabled on subsequent live edits.
-    if(!lutSize_&&effective.hasLut()){
-        effective.lutName={};effective.lutStrength=100;effective.lutInputSpace=engine::ColorSettings::kLutInputCineon;
+    if(!lutSize_&&effective.hasAnyLut()){
+        effective.clearAllLuts();effective.lutStrength=100;effective.lutInputSpace=engine::ColorSettings::kLutInputCineon;
     }
     tables_=ColorGradeTables::bake(effective);
     // The input is already FP16. Sending a pure gain through neutral log/HSV
@@ -67,8 +70,59 @@ bool ColorGradeInstance::setLut(ID3D12Device* device,const float* rgb,unsigned s
     }
     upload->Unmap(0,nullptr);
     lut_=std::move(texture);lutUpload_=std::move(upload);lutSize_=size;lutPitch_=pitch;lutPending_=true;
+    lutSet_=DayNightLutSet{};mixedDayness_=-1.0f;   // a direct setLut() ends any day/night blend
     refresh(settings_);
     return true;
+}
+float ColorGradeInstance::effectiveDayness()const{
+    return settings_.effectiveDayness(runtimeDayness_);
+}
+bool ColorGradeInstance::loadLutSet(ID3D12Device* device,const engine::ColorLutStore& store,const engine::ColorSettings& settings,engine::ColorLutData& sizeOut){
+    DayNightLutSet set;
+    if(!loadDayNightLuts(store,settings,set))return false;
+    const float d=settings.effectiveDayness(runtimeDayness_);
+    std::vector<float> mixed;set.mix(d,mixed);
+    if(!setLut(device,mixed.data(),set.size()))return false;
+    sizeOut.size=int(set.size());
+    mixedDayness_=d;lutSet_=std::move(set);
+    return true;
+}
+// Rewrites the CONTENTS of the existing LUT texture: same resource, same descriptor, so no queue drain.
+// A ring of upload buffers keeps the CPU from touching memory an older submission may still read.
+bool ColorGradeInstance::writeMixedLut(const std::vector<float>& rgb){
+    const unsigned size=lutSize_;
+    if(!device_||!size||rgb.size()!=size_t(size)*size*size*3)return false;
+    auto& upload=lutUploadRing_[lutRingIndex_];
+    if(!upload){upload=makeUploadBuffer(device_,uint64_t(lutPitch_)*size*size);if(!upload)return false;}
+    void* p=nullptr;
+    if(FAILED(upload->Map(0,nullptr,&p)))return false;
+    for(unsigned z=0;z<size;++z)for(unsigned y=0;y<size;++y){
+        auto* row=reinterpret_cast<float*>(static_cast<uint8_t*>(p)+(size_t(z)*size+y)*lutPitch_);
+        for(unsigned x=0;x<size;++x){
+            const size_t i=((size_t(z)*size+y)*size+x)*3;
+            row[x*4]=rgb[i];row[x*4+1]=rgb[i+1];row[x*4+2]=rgb[i+2];row[x*4+3]=1;
+        }
+    }
+    upload->Unmap(0,nullptr);
+    lutUpload_=upload;lutPending_=true;
+    lutRingIndex_=(lutRingIndex_+1)%unsigned(lutUploadRing_.size());
+    return true;
+}
+void ColorGradeInstance::applyDayness(){
+    const float target=effectiveDayness();
+    if(std::fabs(target-bakedDayness_)>=0.004f){
+        if(settings_.usesDayNightAdjust())refresh(settings_);   // records bakedDayness_
+        else bakedDayness_=target;
+    }
+    if(lutSet_.blended()&&lutSize_&&!lutPending_){
+        const float diff=std::fabs(target-mixedDayness_);
+        const bool atEnd=(target<=0.0f||target>=1.0f)&&diff>0.0f;
+        const auto now=std::chrono::steady_clock::now();
+        if((diff>=0.01f||atEnd)&&now>=mixNext_){
+            lutSet_.mix(target,mixScratch_);
+            if(writeMixedLut(mixScratch_)){mixedDayness_=target;mixNext_=now+std::chrono::milliseconds(120);}
+        }
+    }
 }
 void ColorGradeInstance::stageLut(DescriptorStager& stager){
     if(!pass_.heap)return;
@@ -85,6 +139,7 @@ void ColorGradeInstance::createViews(ID3D12Device* device,DescriptorStager& stag
 }
 bool ColorGradeInstance::dispatch(ID3D12GraphicsCommandList* list,StateTracker& tracker,uint32_t slot,uint32_t width,uint32_t height,bool hdrWorking){
     if(slot>=uploads_.size()||!input_||!output_||input_==output_)return false;
+    applyDayness();
     if(tables_.identity){
         const auto source=input_->GetDesc(),target=output_->GetDesc();
         if(source.Format==target.Format&&source.Width==target.Width&&source.Height==target.Height){
